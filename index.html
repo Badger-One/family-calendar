@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<!-- Calendar Dashboard page, version 1 (2026-12-01). Live agenda for the iPad (Safari 16).
+     Reads the Apps Script feed (Code.gs). Setup: Calendar Dashboard.md in this folder.
+     The feed URL and key are never stored in this file; they come from the link (#feed=...&key=...)
+     or the setup form, and are saved on the iPad only. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Calendar">
+<title>Calendar</title>
+<style>
+  :root { --bg:#111; --fg:#f2f2f2; --dim:#9a9a9a; --line:#2a2a2a; --today:#1c1c1c; --warn:#e0a030; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; -webkit-text-size-adjust:100%; }
+  body { display:flex; flex-direction:column; padding:max(16px, env(safe-area-inset-top)) 24px 16px; }
+  header { display:flex; align-items:baseline; justify-content:space-between; gap:16px; flex-wrap:wrap; }
+  #clock { font-size:96px; font-weight:600; line-height:1; letter-spacing:-2px; }
+  #date { font-size:36px; color:var(--dim); }
+  #bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:16px 0 8px; }
+  .chip { font-size:20px; padding:8px 14px; border-radius:999px; border:2px solid var(--c);
+    color:var(--fg); background:transparent; }
+  .chip.on { background:var(--c); color:#000; }
+  button { font:inherit; cursor:pointer; }
+  #refresh { font-size:20px; padding:8px 16px; border-radius:10px; border:1px solid #555; background:#222; color:var(--fg); }
+  #status { font-size:18px; color:var(--dim); margin-left:auto; }
+  #status.warn { color:var(--warn); }
+  #agenda { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .day { border-top:1px solid var(--line); padding:12px 8px; }
+  .day.today { background:var(--today); border-radius:12px; border-top-color:transparent; }
+  .dayname { font-size:30px; font-weight:600; margin-bottom:6px; }
+  .day.today .dayname::after { content:"  Today"; color:var(--warn); font-size:22px; }
+  .ev { display:flex; gap:14px; align-items:baseline; font-size:28px; padding:4px 0; }
+  .ev .dot { width:16px; height:16px; border-radius:50%; flex:none; background:var(--c); align-self:center; }
+  .ev .time { flex:none; width:200px; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .ev .loc { color:var(--dim); font-size:22px; }
+  .none { font-size:24px; color:#666; }
+  #setup { display:none; max-width:700px; margin:40px auto; font-size:22px; }
+  #setup input { width:100%; font-size:20px; padding:10px; margin:6px 0 16px; background:#222; color:#fff; border:1px solid #555; border-radius:8px; }
+  #setup button { font-size:22px; padding:10px 20px; }
+</style>
+</head>
+<body>
+<header>
+  <div id="clock">--:--</div>
+  <div id="date"></div>
+</header>
+<div id="bar">
+  <span id="chips"></span>
+  <button id="refresh" type="button">Refresh</button>
+  <span id="status"></span>
+</div>
+<main id="agenda"></main>
+<form id="setup">
+  <p>Paste the feed address and key once. They are saved on this iPad only.</p>
+  <label>Feed URL (Apps Script web app, ends in /exec)<input id="f-url" autocomplete="off" autocapitalize="off"></label>
+  <label>Key<input id="f-key" autocomplete="off" autocapitalize="off"></label>
+  <button type="submit">Save</button>
+</form>
+<script>
+(function () {
+  'use strict';
+  var REFRESH_MS = 15 * 60 * 1000;
+  var DAYS = 8;
+  var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden' };
+  var $ = function (id) { return document.getElementById(id); };
+
+  // Settings: link hash first (#feed=...&key=...), then what this iPad saved.
+  var hash = {};
+  location.hash.replace(/^#/, '').split('&').forEach(function (p) {
+    var i = p.indexOf('='); if (i > 0) hash[p.slice(0, i)] = decodeURIComponent(p.slice(i + 1));
+  });
+  if (hash.feed) localStorage.setItem(LS.feed, hash.feed);
+  if (hash.key) localStorage.setItem(LS.key, hash.key);
+  var feed = localStorage.getItem(LS.feed);
+  var key = localStorage.getItem(LS.key);
+  var hidden = JSON.parse(localStorage.getItem(LS.off) || '{}');
+  var data = JSON.parse(localStorage.getItem(LS.data) || 'null');
+  var lastOk = data ? new Date(data.generated) : null;
+  var lastError = '';
+
+  // Clock
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtTime(d) {
+    var h = d.getHours(), m = d.getMinutes();
+    return ((h % 12) || 12) + ':' + pad(m) + (h < 12 ? ' AM' : ' PM');
+  }
+  var shownDay = '';
+  function tick() {
+    var now = new Date();
+    $('clock').textContent = fmtTime(now).replace(/ (AM|PM)$/, '');
+    $('date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    var dk = dayKey(now);
+    if (dk !== shownDay) { shownDay = dk; render(); } // roll the agenda at midnight
+  }
+
+  function dayKey(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); }
+  function parseDay(s) { var p = s.split('-'); return new Date(+p[0], p[1] - 1, +p[2]); }
+
+  function render() {
+    var agenda = $('agenda');
+    agenda.innerHTML = '';
+    if (!data) { agenda.innerHTML = '<p class="none">Loading calendars...</p>'; renderStatus(); return; }
+
+    var colors = {};
+    var chips = $('chips'); chips.innerHTML = '';
+    data.calendars.forEach(function (c) {
+      colors[c.name] = c.color;
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip' + (hidden[c.name] ? '' : ' on');
+      b.style.setProperty('--c', c.color);
+      b.textContent = c.name;
+      b.onclick = function () {
+        hidden[c.name] = !hidden[c.name];
+        localStorage.setItem(LS.off, JSON.stringify(hidden));
+        render();
+      };
+      chips.appendChild(b);
+    });
+
+    var today = new Date(); today.setHours(0, 0, 0, 0);
+    for (var i = 0; i < DAYS; i++) {
+      var day = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i);
+      var next = new Date(today.getFullYear(), today.getMonth(), today.getDate() + i + 1);
+      var dk = dayKey(day);
+      var items = data.events.filter(function (ev) {
+        if (hidden[ev.cal]) return false;
+        if (ev.allDay) return ev.startDate <= dk && dk < ev.endDate;
+        var s = new Date(ev.start), e = new Date(ev.end);
+        return s < next && e > day;
+      }).sort(function (a, b) {
+        if (a.allDay !== b.allDay) return a.allDay ? -1 : 1;
+        return a.allDay ? a.title.localeCompare(b.title) : new Date(a.start) - new Date(b.start);
+      });
+
+      var sec = document.createElement('section');
+      sec.className = 'day' + (i === 0 ? ' today' : '');
+      var h = document.createElement('div');
+      h.className = 'dayname';
+      h.textContent = day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      sec.appendChild(h);
+      if (!items.length) {
+        var n = document.createElement('div'); n.className = 'none'; n.textContent = 'Nothing scheduled';
+        sec.appendChild(n);
+      }
+      items.forEach(function (ev) {
+        var row = document.createElement('div'); row.className = 'ev';
+        row.style.setProperty('--c', colors[ev.cal] || '#888');
+        var dot = document.createElement('span'); dot.className = 'dot';
+        var t = document.createElement('span'); t.className = 'time';
+        if (ev.allDay) {
+          var last = parseDay(ev.endDate); last.setDate(last.getDate() - 1);
+          t.textContent = ev.startDate === dayKey(last) ? 'All day'
+            : 'Thru ' + last.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+        } else {
+          var s = new Date(ev.start);
+          t.textContent = s < day ? 'Cont.' : fmtTime(s);
+        }
+        var title = document.createElement('span'); title.textContent = ev.title;
+        row.appendChild(dot); row.appendChild(t); row.appendChild(title);
+        if (ev.location) {
+          var l = document.createElement('span'); l.className = 'loc'; l.textContent = ev.location;
+          row.appendChild(l);
+        }
+        sec.appendChild(row);
+      });
+      agenda.appendChild(sec);
+    }
+    renderStatus();
+  }
+
+  function renderStatus() {
+    var s = $('status');
+    var stale = !lastOk || (Date.now() - lastOk.getTime() > 2 * REFRESH_MS);
+    var txt = lastOk ? 'Updated ' + fmtTime(lastOk) : 'Not loaded yet';
+    if (lastOk && dayKey(lastOk) !== dayKey(new Date())) {
+      txt = 'Updated ' + lastOk.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + fmtTime(lastOk);
+    }
+    if (lastError) txt += ' (offline: ' + lastError + ')';
+    if (data && data.missing && data.missing.length) txt += ' (not found: ' + data.missing.join(', ') + ')';
+    s.textContent = txt;
+    s.className = (stale || lastError) ? 'warn' : '';
+  }
+
+  function load() {
+    if (!feed || !key) return;
+    var url = feed + (feed.indexOf('?') < 0 ? '?' : '&') + 'key=' + encodeURIComponent(key) + '&t=' + Date.now();
+    fetch(url, { cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (j) {
+        if (j.error) throw new Error(j.error);
+        data = j; lastOk = new Date(j.generated); lastError = '';
+        localStorage.setItem(LS.data, JSON.stringify(j));
+        render();
+      })
+      .catch(function (err) { lastError = err.message || 'no connection'; renderStatus(); });
+  }
+
+  $('refresh').onclick = load;
+
+  if (!feed || !key) {
+    $('agenda').style.display = 'none';
+    $('bar').style.display = 'none';
+    $('setup').style.display = 'block';
+    $('setup').onsubmit = function (e) {
+      e.preventDefault();
+      localStorage.setItem(LS.feed, $('f-url').value.trim());
+      localStorage.setItem(LS.key, $('f-key').value.trim());
+      location.reload();
+    };
+  }
+
+  tick();
+  setInterval(tick, 1000);
+  load();
+  setInterval(load, REFRESH_MS);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  // Reload the whole page once a day (about 3 AM) to pick up page updates and clear memory.
+  setInterval(function () { var n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0) location.reload(); }, 60 * 1000);
+})();
+</script>
+</body>
+</html>
