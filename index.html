@@ -1,5 +1,8 @@
 <!DOCTYPE html>
-<!-- Family calendar page, version 4 (2026-12-02): Agenda, Week, Month and Chores tabs, weather,
+<!-- Family calendar page, version 5 (2026-12-02): adds night dimming (10 PM to 6 AM, tap to wake), and on today
+     the next event is highlighted with a countdown while finished events fade; the Chores tab shows how many chores
+     each person did this week (needs feed version 4).
+     Version 4 (2026-12-02): Agenda, Week, Month and Chores tabs, weather,
      event details, add event, chores that repeat from last done or on set days (trash day, the 1st).
      Everything fits on the screen with no scrolling: lists that don't fit end in "+N more".
      Built for an iPad on Safari 16.
@@ -63,6 +66,13 @@
   .ev .dot { width:14px; height:14px; border-radius:50%; flex:none; background:var(--c); align-self:center; }
   .ev .time { flex:none; width:170px; color:var(--dim); font-variant-numeric:tabular-nums; }
   .ev .loc { color:var(--dim); font-size:19px; }
+  /* Today: finished events fade, the next one is highlighted with a countdown */
+  .ev.past { opacity:.4; }
+  .ev.next { background:rgba(224,160,48,.16); border-radius:8px; margin:0 -8px; padding:3px 8px; }
+  .ev .cd { margin-left:auto; flex:none; padding-left:12px; font-size:20px; font-weight:600; color:var(--accent); white-space:nowrap; }
+  .ev.now .cd { color:var(--green); }
+  .wev.past { opacity:.4; }
+  .wev.next { box-shadow:inset 0 0 0 2px var(--accent); }
   .none { font-size:20px; color:var(--faint); }
   .dayhead .none { margin-left:4px; }
   .moreb { font-size:20px; color:var(--dim); background:none; border:0; padding:2px 0 2px 26px; text-decoration:underline; }
@@ -100,8 +110,9 @@
   .clist { flex:1; min-height:0; overflow:hidden; display:grid; grid-template-columns:repeat(auto-fill, minmax(560px, 1fr)); gap:8px; align-content:start; }
   .cfoot { display:flex; align-items:center; gap:12px; padding-top:6px; font-size:16px; color:var(--faint); }
   .cfoot .act { font-size:20px; }
-  .chead { display:flex; align-items:center; gap:16px; font-size:22px; margin:4px 0 10px; color:var(--dim); }
+  .chead { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; font-size:22px; margin:4px 0 10px; color:var(--dim); }
   .chead b { color:var(--fg); }
+  .chead .score { margin-left:auto; white-space:nowrap; }
   .chore { display:flex; align-items:center; gap:14px; background:var(--panel); border-radius:12px; padding:12px 14px; border-left:8px solid var(--s); min-width:0; }
   .chore .body { flex:1; min-width:0; }
   .chore .name { font-size:26px; font-weight:600; }
@@ -137,6 +148,11 @@
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#333; border:1px solid #555; border-radius:12px; padding:12px 18px; font-size:22px; display:none; gap:16px; align-items:center; z-index:20; }
   #toast.on { display:flex; }
   #toast button { font-size:22px; background:none; border:0; color:var(--accent); font-weight:700; }
+
+  /* Night: 10 PM to 6 AM the screen goes black with a dim clock; a tap wakes it for a few minutes. */
+  #night { position:fixed; inset:0; background:#000; z-index:50; display:none; align-items:center; justify-content:center; cursor:pointer; }
+  #night.on { display:flex; }
+  #night-clock { font-size:160px; font-weight:500; color:#3a3a3a; letter-spacing:-3px; font-variant-numeric:tabular-nums; }
 
   #setup { display:none; max-width:700px; margin:40px auto; font-size:22px; }
   #setup input { width:100%; font-size:20px; padding:10px; margin:6px 0 16px; background:#222; color:#fff; border:1px solid #555; border-radius:8px; }
@@ -174,11 +190,13 @@
   <button type="submit">Save</button>
 </form>
 <div id="overlay"><div id="modal"></div></div>
+<div id="night"><div id="night-clock"></div></div>
 <div id="toast"><span id="toast-msg"></span><button id="toast-btn" type="button"></button></div>
 <script>
 (function () {
   'use strict';
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
+  var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab' };
   var $ = function (id) { return document.getElementById(id); };
   function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
@@ -511,7 +529,8 @@
         d.items.length ? null : el('span', { cls: 'none', text: 'Nothing scheduled' }),
         el('span', { cls: 'daywx', text: wxText(day) })])
     ]);
-    d.items.slice(0, d.shown).forEach(function (ev) { sec.appendChild(agendaRow(ev, day)); });
+    var marks = i === 0 ? todayMarks(d.items) : {};
+    pickShown(d.items, d.shown, marks).forEach(function (ev) { sec.appendChild(agendaRow(ev, day, marks[ev.id])); });
     if (d.shown < d.items.length) sec.appendChild(moreButton(d.items.length - d.shown, 'moreb', function () { showDay(day, d.items); }));
     var ch = choresOn(day, i);
     if (ch.length) {
@@ -521,9 +540,40 @@
     }
     return sec;
   }
-  function agendaRow(ev, day) {
-    var row = el('div', { cls: 'ev' }, [el('span', { cls: 'dot' }), el('span', { cls: 'time', text: timeLabel(ev, day) }), el('span', { text: ev.title }),
-      ev.location ? el('span', { cls: 'loc', text: ev.location }) : null]);
+  // Today's timed events: 'past' once they end, 'now' while on, 'next' for the first one still to start.
+  function todayMarks(items) {
+    var now = Date.now(), marks = {}, next = null;
+    items.forEach(function (ev) {
+      if (ev.allDay) return;
+      var s = new Date(ev.start).getTime(), e = new Date(ev.end).getTime();
+      if (e <= now) marks[ev.id] = 'past';
+      else if (s <= now) marks[ev.id] = 'now';
+      else if (next === null || s < next) next = s;
+    });
+    items.forEach(function (ev) { if (!ev.allDay && next !== null && new Date(ev.start).getTime() === next) marks[ev.id] = 'next'; });
+    return marks;
+  }
+  // Which events to show when only `shown` fit. On today the next and current events stay and finished ones go first;
+  // the ones kept stay in time order.
+  function pickShown(items, shown, marks) {
+    if (shown >= items.length) return items;
+    var rank = function (ev) { var m = marks[ev.id]; return m === 'next' ? 0 : m === 'now' ? 1 : m === 'past' ? 4 : ev.allDay ? 3 : 2; };
+    var keep = items.map(function (ev, i) { return { ev: ev, i: i }; })
+      .sort(function (a, b) { return rank(a.ev) - rank(b.ev) || a.i - b.i; }).slice(0, shown)
+      .sort(function (a, b) { return a.i - b.i; });
+    return keep.map(function (x) { return x.ev; });
+  }
+  function countdown(ev) {
+    var m = Math.ceil((new Date(ev.start).getTime() - Date.now()) / 60000);
+    if (m <= 1) return 'starting now';
+    if (m < 60) return 'in ' + m + ' min';
+    var h = Math.floor(m / 60); m = m % 60;
+    return 'in ' + h + ' hr' + (m ? ' ' + m + ' min' : '');
+  }
+  function agendaRow(ev, day, mark) {
+    var cd = mark === 'next' ? countdown(ev) : mark === 'now' ? 'Now' : '';
+    var row = el('div', { cls: 'ev' + (mark ? ' ' + mark : '') }, [el('span', { cls: 'dot' }), el('span', { cls: 'time', text: timeLabel(ev, day) }), el('span', { text: ev.title }),
+      ev.location ? el('span', { cls: 'loc', text: ev.location }) : null, cd ? el('span', { cls: 'cd', text: cd }) : null]);
     row.style.setProperty('--c', colorOf(ev.cal));
     row.onclick = function () { showEvent(ev); };
     return row;
@@ -538,13 +588,13 @@
       box.appendChild(col); cols.push({ col: col, day: addDays(today, i) });
     }
     cols.forEach(function (x) {
-      var day = x.day, col = x.col, items = eventsOn(S.near.events, day);
+      var day = x.day, col = x.col, items = eventsOn(S.near.events, day), marks = x === cols[0] ? todayMarks(items) : {};
       fitCell(col, items.length, function (shown) {
         col.innerHTML = '';
         col.appendChild(el('h3', { text: day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) }));
         col.appendChild(el('div', { cls: 'wx', text: wxText(day) }));
-        items.slice(0, shown).forEach(function (ev) {
-          var b = el('div', { cls: 'wev' + (ev.allDay ? ' allday' : '') }, [ev.allDay ? null : el('span', { cls: 't', text: timeLabel(ev, day) }), ev.title]);
+        pickShown(items, shown, marks).forEach(function (ev) {
+          var b = el('div', { cls: 'wev' + (ev.allDay ? ' allday' : '') + (marks[ev.id] ? ' ' + marks[ev.id] : '') }, [ev.allDay ? null : el('span', { cls: 't', text: timeLabel(ev, day) }), ev.title]);
           b.style.setProperty('--c', colorOf(ev.cal));
           b.onclick = function () { showEvent(ev); };
           col.appendChild(b);
@@ -612,6 +662,7 @@
     var over = list.filter(function (x) { return x.st.diff < 0 || x.st.late; }).length, today = list.filter(function (x) { return x.st.diff === 0 && !x.st.late; }).length;
     box.appendChild(el('div', { cls: 'chead' }, [el('span', null, [el('b', { text: String(over) }), ' overdue']), el('span', null, [el('b', { text: String(today) }), ' due today']),
       el('span', null, [el('b', { text: String(list.length) }), ' total']), S.choreErr ? el('span', { style: 'color:var(--amber)', text: '(offline: ' + S.choreErr + ')' }) : null]));
+    var score = scoreLine(); if (score) box.firstChild.appendChild(score);
     if (!list.length) { box.appendChild(el('div', { cls: 'notice', text: 'No chores yet. Tap "+ Chore" to add one, like "Empty Litter-Robots, every 4 days" or "Trash to curb, every Monday by 7 PM".' })); return; }
     var grid = el('div', { cls: 'clist' }), foot = el('div', { cls: 'cfoot' });
     box.appendChild(grid); box.appendChild(foot);
@@ -634,6 +685,21 @@
       foot.appendChild(el('span', { text: (start + 1) + ' to ' + end + ' of ' + list.length }));
     }
     foot.appendChild(el('span', { style: 'margin-left:auto', text: 'Saved in the "Family Chores" Google Sheet. Tap a chore to edit it.' }));
+  }
+  // "This week: Skylar 5 · Bridgett 3": Dones since Sunday, per person (feed version 4 sends recent Dones).
+  function scoreLine() {
+    if (!S.chores || !S.chores.done) return null;
+    var today = startOfDay(new Date()), since = addDays(today, -today.getDay()).getTime(), n = {};
+    var people = (S.chores.people || ['Skylar', 'Bridgett']).slice();
+    people.forEach(function (p) { n[p] = 0; });
+    S.chores.done.forEach(function (d) {
+      if (!d.by || new Date(d.when).getTime() < since) return;
+      if (!(d.by in n)) { n[d.by] = 0; people.push(d.by); }
+      n[d.by]++;
+    });
+    var kids = ['This week: '];
+    people.forEach(function (p, i) { if (i) kids.push(' · '); kids.push(p + ' '); kids.push(el('b', { text: String(n[p]) })); });
+    return el('span', { cls: 'score' }, kids);
   }
   function choreCard(x) {
     var c = x.c, st = x.st;
@@ -859,7 +925,7 @@
     var f = el('input', { type: 'text', value: feed || '', autocapitalize: 'off', autocomplete: 'off' });
     var k = el('input', { type: 'text', value: key || '', autocapitalize: 'off', autocomplete: 'off' });
     openModal([el('h2', { text: 'Settings' }),
-      el('div', { cls: 'detail dim', text: 'Page version 4 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
+      el('div', { cls: 'detail dim', text: 'Page version 5 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
       field('Feed URL', f), field('Key', k),
       btns([button('Save', 'primary', function () { localStorage.setItem(LS.feed, f.value.trim()); localStorage.setItem(LS.key, k.value.trim()); location.reload(); }),
         button('Reload page', '', function () { location.reload(); }), button('Close', '', closeModal)])]);
@@ -896,6 +962,14 @@
       $('date').setAttribute('data-v', dl.join('|')); $('date').innerHTML = '';
       dl.forEach(function (t) { $('date').appendChild(el('span', { text: t })); });
     }
+    nightCheck(now);
+    // Each new minute: redraw today's countdown and faded events (not while a form is open or the screen is dimmed).
+    var mk = now.getHours() * 60 + now.getMinutes();
+    if (mk !== S.lastMin) {
+      var redraw = S.lastMin !== undefined && (S.tab === 'agenda' || S.tab === 'week') && !$('overlay').classList.contains('on') && !$('night').classList.contains('on');
+      S.lastMin = mk;
+      if (redraw) renderView();
+    }
     var dk = dayKey(now);
     if (dk !== S.lastDayKey) { // midnight: roll the agenda, recount chores, reload data
       var first = !S.lastDayKey; S.lastDayKey = dk;
@@ -904,8 +978,31 @@
     }
   }
 
-  var lastTouch = Date.now();
+  var lastTouch = Date.now(), wokeAt = 0;
   ['touchstart', 'mousedown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, function () { lastTouch = Date.now(); }, true); });
+
+  // ---------- Night dimming ----------
+  // At night the page is covered in black with only a dim clock. A tap on it wakes the page;
+  // it stays awake while in use and dims again 5 minutes after the last touch.
+  function isNight(d) { var h = d.getHours(); return NIGHT_FROM > NIGHT_TO ? (h >= NIGHT_FROM || h < NIGHT_TO) : (h >= NIGHT_FROM && h < NIGHT_TO); }
+  function nightCheck(now) {
+    var awake = wokeAt && Date.now() - Math.max(wokeAt, lastTouch) < WAKE_MS;
+    var dim = isNight(now) && !awake && !!feed;
+    if (!isNight(now)) wokeAt = 0;
+    var box = $('night');
+    if (dim) $('night-clock').textContent = fmtTime(now).replace(/ (AM|PM)$/, '');
+    if (box.classList.contains('on') !== dim) {
+      box.classList.toggle('on', dim);
+      if (dim) { closeModal(); $('toast').classList.remove('on'); if (S.tab !== 'agenda') setTab('agenda'); }
+    }
+  }
+  // The waking tap only wakes: it never reaches the button under it.
+  ['touchstart', 'touchend', 'mousedown', 'click'].forEach(function (ev) {
+    $('night').addEventListener(ev, function (e) {
+      e.preventDefault(); e.stopPropagation();
+      if (ev === 'click' || ev === 'touchend') { wokeAt = lastTouch = Date.now(); $('night').classList.remove('on'); }
+    });
+  });
   setInterval(function () {
     // Back to the agenda after 10 minutes without a touch, so the wall display shows today.
     if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'agenda' || $('overlay').classList.contains('on'))) {
