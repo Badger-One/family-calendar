@@ -1,13 +1,15 @@
 <!DOCTYPE html>
-<!-- Family calendar page, version 3 (2026-12-02): Agenda, Week, Month and Chores tabs, weather,
-     event details, add event, chores with repeat-from-last-done. Built for an iPad on Safari 16.
+<!-- Family calendar page, version 4 (2026-12-02): Agenda, Week, Month and Chores tabs, weather,
+     event details, add event, chores that repeat from last done or on set days (trash day, the 1st).
+     Everything fits on the screen with no scrolling: lists that don't fit end in "+N more".
+     Built for an iPad on Safari 16.
      Data comes from a private Google Apps Script feed. The feed address and key are never stored
      in this file; they come from the link (#feed=...&key=...) or the setup form, and stay on the device.
      Works with feed version 1 (agenda and week only) until feed version 2 is deployed. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Calendar">
@@ -16,19 +18,21 @@
   :root { --bg:#111; --panel:#1b1b1b; --panel2:#242424; --fg:#f2f2f2; --dim:#9a9a9a; --faint:#666; --line:#2a2a2a;
     --accent:#e0a030; --red:#e5534b; --amber:#e0a030; --green:#3fb950; --blue:#4c8dff; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--fg);
-    font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; -webkit-text-size-adjust:100%; }
-  body { display:flex; flex-direction:column; padding:max(12px, env(safe-area-inset-top)) 20px 10px; overflow:hidden; }
+  /* The page never scrolls or pans: body is pinned to the screen and each view fits inside it. */
+  html,body { margin:0; height:100%; width:100%; overflow:hidden; overscroll-behavior:none; background:var(--bg); color:var(--fg);
+    font-family:-apple-system, "Helvetica Neue", Arial, sans-serif; -webkit-text-size-adjust:100%; touch-action:manipulation; }
+  body { position:fixed; inset:0; display:flex; flex-direction:column; padding:max(12px, env(safe-area-inset-top)) 20px 10px; }
   button, input, select, textarea { font:inherit; color:inherit; }
   button { cursor:pointer; }
 
-  header { display:flex; align-items:center; gap:24px; }
-  #clock { font-size:88px; font-weight:600; line-height:1; letter-spacing:-2px; white-space:nowrap; }
+  header { display:flex; align-items:center; gap:24px; min-width:0; }
+  #clock { flex:none; font-size:88px; font-weight:600; line-height:1; letter-spacing:-2px; white-space:nowrap; }
   #sec { font-size:44px; font-weight:500; color:var(--dim); letter-spacing:0; margin-left:4px; font-variant-numeric:tabular-nums; }
-  #now-wx { display:flex; align-items:center; gap:10px; font-size:40px; }
+  #now-wx { display:flex; align-items:center; gap:10px; font-size:40px; min-width:0; }
   #now-wx .ic { font-size:48px; }
   #now-wx small { display:block; font-size:18px; color:var(--dim); }
-  #date { margin-left:auto; font-size:34px; color:var(--dim); text-align:right; }
+  #date { margin-left:auto; font-size:34px; color:var(--dim); text-align:right; min-width:0; line-height:1.15; }
+  #date span { display:block; white-space:nowrap; }
 
   #bar { display:flex; gap:8px; align-items:center; margin:12px 0 8px; flex-wrap:wrap; }
   .tab { font-size:22px; padding:8px 18px; border-radius:10px; border:1px solid #444; background:#1a1a1a; }
@@ -44,8 +48,8 @@
   .chip { font-size:17px; padding:5px 12px; border-radius:999px; border:2px solid var(--c); background:transparent; }
   .chip.on { background:var(--c); color:#000; }
 
-  main { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; min-height:0; }
-  .view { display:none; height:100%; }
+  main { flex:1; overflow:hidden; min-height:0; }
+  .view { display:none; height:100%; overflow:hidden; }
   .view.on { display:block; }
 
   /* Agenda */
@@ -60,8 +64,11 @@
   .ev .time { flex:none; width:170px; color:var(--dim); font-variant-numeric:tabular-nums; }
   .ev .loc { color:var(--dim); font-size:19px; }
   .none { font-size:20px; color:var(--faint); }
-  .duechores { font-size:20px; color:var(--amber); margin-top:4px; }
+  .dayhead .none { margin-left:4px; }
+  .moreb { font-size:20px; color:var(--dim); background:none; border:0; padding:2px 0 2px 26px; text-decoration:underline; }
+  .duechores { font-size:20px; color:var(--amber); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .duechores button { background:none; border:0; color:var(--amber); text-decoration:underline; padding:0; font-size:20px; }
+  .duechores.later, .duechores.later button { color:var(--dim); }
 
   /* Week */
   #view-week.on { display:grid; grid-template-columns:repeat(7, 1fr); gap:8px; height:100%; }
@@ -86,15 +93,20 @@
   .mev { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-left:4px solid var(--c); padding-left:4px; }
   .mev.allday { background:var(--c); color:#000; border-left:0; border-radius:3px; padding:0 4px; }
   .more { font-size:13px; color:var(--dim); }
+  .wmore { font-size:16px; color:var(--dim); text-decoration:underline; }
 
-  /* Chores */
+  /* Chores: cards in as many columns as fit, then pages */
+  #view-chores.on { display:flex; flex-direction:column; }
+  .clist { flex:1; min-height:0; overflow:hidden; display:grid; grid-template-columns:repeat(auto-fill, minmax(560px, 1fr)); gap:8px; align-content:start; }
+  .cfoot { display:flex; align-items:center; gap:12px; padding-top:6px; font-size:16px; color:var(--faint); }
+  .cfoot .act { font-size:20px; }
   .chead { display:flex; align-items:center; gap:16px; font-size:22px; margin:4px 0 10px; color:var(--dim); }
   .chead b { color:var(--fg); }
-  .chore { display:flex; align-items:center; gap:14px; background:var(--panel); border-radius:12px; padding:12px 14px; margin-bottom:8px; border-left:8px solid var(--s); }
+  .chore { display:flex; align-items:center; gap:14px; background:var(--panel); border-radius:12px; padding:12px 14px; border-left:8px solid var(--s); min-width:0; }
   .chore .body { flex:1; min-width:0; }
   .chore .name { font-size:26px; font-weight:600; }
   .chore .meta { font-size:18px; color:var(--dim); margin-top:2px; }
-  .chore .notes { font-size:18px; color:#bbb; margin-top:4px; white-space:pre-wrap; }
+  .chore .notes { font-size:18px; color:#bbb; margin-top:4px; white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
   .chore .due { font-size:22px; font-weight:600; color:var(--s); text-align:right; white-space:nowrap; }
   .done { font-size:22px; padding:14px 24px; border-radius:12px; border:0; background:var(--green); color:#000; font-weight:700; }
   .notice { font-size:22px; background:var(--panel); padding:18px; border-radius:12px; line-height:1.4; }
@@ -116,6 +128,9 @@
   #modal .err { color:var(--red); font-size:20px; margin-top:10px; }
   #modal .detail { font-size:22px; margin:6px 0; white-space:pre-wrap; word-break:break-word; }
   #modal .detail.dim { color:var(--dim); }
+  .wdays { display:flex; gap:6px; }
+  .wdays button { flex:1; font-size:20px; padding:10px 0; border-radius:8px; border:1px solid #555; background:#2a2a2a; }
+  .wdays button.on { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:700; }
   .who { display:flex; gap:16px; margin-top:16px; }
   .who button { flex:1; font-size:28px; padding:22px; border-radius:14px; border:0; background:var(--green); color:#000; font-weight:700; }
 
@@ -186,7 +201,8 @@
     chores: load(LS.chores, null),
     wx: load(LS.wx, null),
     lastOk: null, err: '', choreErr: '',
-    lastDayKey: ''
+    lastDayKey: '',
+    choreStart: 0, choreStack: []   // chores paging: first chore shown, and earlier pages' starts
   };
   if (S.near) S.lastOk = new Date(S.near.generated);
   var now0 = new Date(); S.monthY = now0.getFullYear(); S.monthM = now0.getMonth();
@@ -275,7 +291,7 @@
   function loadChores() {
     if (!v2()) { renderChores(); return; }
     return api({ action: 'chores' }).then(function (j) {
-      S.chores = j; S.choreErr = ''; save(LS.chores, j); renderChores(); renderBadge(); renderAgenda();
+      S.chores = j; S.choreErr = ''; save(LS.chores, j); renderView(); renderBadge();
     }).catch(function (e) { S.choreErr = e.message; renderChores(); });
   }
   // Weather comes through the script (it fetches Open-Meteo on Google's side).
@@ -324,6 +340,43 @@
   }
 
   // ---------- Chores math ----------
+  // Three kinds (feed version 3): 'after' = due an interval after it was last done;
+  // 'weekdays' = on set days of the week (days "1,4" = Mon, Thu), every N weeks counted from start;
+  // 'monthday' = on a day of the month (days "15"; the 31st means the last day in shorter months), every N months.
+  // A set-day chore's Done counts for one scheduled day (doneFor); the next one due is the first scheduled day after it.
+  var DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function feedV3() { return !!(S.chores && S.chores.version >= 3); }
+  function sched(c) { return c.schedule === 'weekdays' || c.schedule === 'monthday' ? c.schedule : 'after'; }
+  function choreDays(c) { return String(c.days || '').split(',').filter(function (x) { return x !== ''; }).map(Number); }
+  function choreStart(c) { return c.start ? parseDay(c.start) : startOfDay(c.created ? new Date(c.created) : new Date()); }
+  function isOcc(c, d) {
+    var st = choreStart(c), n = c.every || 1;
+    if (d < st) return false;
+    if (sched(c) === 'weekdays') {
+      if (choreDays(c).indexOf(d.getDay()) < 0) return false;
+      return Math.round((addDays(d, -d.getDay()) - addDays(st, -st.getDay())) / (7 * 864e5)) % n === 0;
+    }
+    var want = Number(c.days) || 1, dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    if (d.getDate() !== Math.min(want, dim)) return false;
+    return ((d.getFullYear() - st.getFullYear()) * 12 + d.getMonth() - st.getMonth()) % n === 0;
+  }
+  function nextOcc(c, from) { for (var i = 0; i < 1700; i++) { var d = addDays(from, i); if (isOcc(c, d)) return d; } return null; }
+  function prevOcc(c, onOrBefore) {
+    var st = choreStart(c);
+    for (var i = 0; i < 1700; i++) { var d = addDays(onOrBefore, -i); if (d < st) return null; if (isOcc(c, d)) return d; }
+    return null;
+  }
+  // The scheduled day a Done tapped now counts for: the nearest one not yet done, past or coming (a tie goes to the past one).
+  // So trash put out Monday night counts for Tuesday, and a late Done on Wednesday counts for the Tuesday it missed.
+  function doneForTarget(c) {
+    if (sched(c) === 'after') return undefined;
+    var today = startOfDay(new Date()), done = c.doneFor ? parseDay(c.doneFor) : null;
+    var p = prevOcc(c, today); if (p && done && p <= done) p = null;
+    var from = addDays(today, 1); if (done && done >= from) from = addDays(done, 1);
+    var n = nextOcc(c, from);
+    var pick = !p ? n : !n ? p : ((today - p) <= (n - today) ? p : n);
+    return pick ? dayKey(pick) : undefined;
+  }
   function addInterval(d, n, unit) {
     var x = new Date(d.getTime());
     if (unit === 'weeks') x.setDate(x.getDate() + 7 * n);
@@ -335,29 +388,49 @@
     return x;
   }
   function choreState(c) {
-    var today = startOfDay(new Date());
-    if (!c.lastDone) return { diff: 0, due: today, never: true };
-    var due = startOfDay(addInterval(new Date(c.lastDone), c.every, c.unit));
-    return { diff: Math.round((due - today) / 864e5), due: due };
+    var now = new Date(), today = startOfDay(now);
+    if (sched(c) === 'after') {
+      if (!c.lastDone) return { diff: 0, due: today, never: true };
+      var due = startOfDay(addInterval(new Date(c.lastDone), c.every, c.unit));
+      return { diff: Math.round((due - today) / 864e5), due: due };
+    }
+    var next = nextOcc(c, c.doneFor ? addDays(parseDay(c.doneFor), 1) : choreStart(c));
+    if (!next) return { diff: 9999, due: null };
+    if (next < today) next = prevOcc(c, today); // missed more than once: count from the latest missed day, not the first
+    var st = { diff: Math.round((next - today) / 864e5), due: next };
+    if (st.diff === 0 && c.time) { var t = c.time.split(':'); st.late = now > new Date(next.getFullYear(), next.getMonth(), next.getDate(), +t[0], +t[1]); }
+    return st;
   }
   function choreList() {
     if (!S.chores || !S.chores.chores) return [];
     return S.chores.chores.map(function (c) { return { c: c, st: choreState(c) }; })
       .sort(function (a, b) { return a.st.diff - b.st.diff || a.c.name.localeCompare(b.c.name); });
   }
+  function ordinal(n) { var s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); }
+  function fmtHM(t) { var p = String(t).split(':'); return fmtTime(new Date(2000, 0, 1, +p[0], +p[1])).replace(':00 ', ' '); }
   function everyText(c) {
-    var u = c.unit; if (c.every === 1) u = u.replace(/s$/, '');
-    return c.every === 1 ? 'Every ' + u : 'Every ' + c.every + ' ' + u;
+    var k = sched(c), n = c.every || 1, by = c.time ? ' by ' + fmtHM(c.time) : '';
+    if (k === 'weekdays') return (n === 1 ? 'Every ' : 'Every ' + n + ' weeks on ') + choreDays(c).map(function (d) { return DOW[d]; }).join(', ') + by;
+    if (k === 'monthday') return (n === 1 ? 'Monthly on the ' : 'Every ' + n + ' months on the ') + ordinal(Number(c.days) || 1) + by;
+    var u = c.unit; if (n === 1) u = u.replace(/s$/, '');
+    return n === 1 ? 'Every ' + u : 'Every ' + n + ' ' + u;
   }
-  function dueText(st) {
+  function dueText(st, c) {
+    var at = c.time ? ' ' + fmtHM(c.time) : '';
     if (st.never) return 'Due now';
+    if (!st.due) return 'No date';
     if (st.diff < 0) return 'Overdue ' + (-st.diff) + (st.diff === -1 ? ' day' : ' days');
-    if (st.diff === 0) return 'Due today';
-    if (st.diff === 1) return 'Due tomorrow';
-    if (st.diff < 7) return 'Due ' + st.due.toLocaleDateString('en-US', { weekday: 'long' });
+    if (st.diff === 0) return st.late ? 'Late (due ' + fmtHM(c.time) + ')' : at ? 'Due today by' + at : 'Due today';
+    if (st.diff === 1) return 'Due tomorrow' + at;
+    if (st.diff < 7) return 'Due ' + st.due.toLocaleDateString('en-US', { weekday: 'long' }) + at;
     return 'Due ' + st.due.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   }
-  function stateColor(st) { return st.diff < 0 ? 'var(--red)' : st.diff === 0 ? 'var(--amber)' : 'var(--green)'; }
+  function stateColor(st) { return (st.diff < 0 || st.late) ? 'var(--red)' : st.diff === 0 ? 'var(--amber)' : 'var(--green)'; }
+  // Chores to show on an agenda day: everything due or late on today; on later days, what falls due that day.
+  function choresOn(day, i) {
+    var dk = dayKey(day);
+    return choreList().filter(function (x) { return i === 0 ? x.st.diff <= 0 : (!x.st.never && x.st.due && dayKey(x.st.due) === dk); });
+  }
 
   // ---------- Rendering ----------
   function renderStatus() {
@@ -400,29 +473,53 @@
   }
   function render() { renderTabs(); renderView(); renderBadge(); renderStatus(); renderWeather(); }
 
+  // Shrinks a list until its box stops overflowing: shows fewer items and ends with "+N more".
+  // draw(shown) redraws the box with that many items. Does nothing while the box is hidden.
+  function fitCell(cell, total, draw) {
+    var shown = total; draw(shown);
+    if (!cell.clientHeight) return;
+    for (var g = 0; g < 100 && shown > 0 && cell.scrollHeight > cell.clientHeight + 1; g++) {
+      shown = shown === total ? Math.max(0, total - 2) : shown - 1; draw(shown);
+    }
+  }
+  function moreButton(n, cls, fn) { var b = el('button', { type: 'button', cls: cls, text: '+' + n + ' more' }); b.onclick = function (e) { e.stopPropagation(); fn(); }; return b; }
+
   function renderAgenda() {
     var box = $('view-agenda'); box.innerHTML = '';
     if (!S.near) { box.appendChild(el('p', { cls: 'none', text: 'Loading calendars...' })); return; }
-    var today = startOfDay(new Date());
-    for (var i = 0; i < 8; i++) {
-      var day = addDays(today, i);
-      var sec = el('section', { cls: 'day' + (i === 0 ? ' today' : '') }, [
-        el('div', { cls: 'dayhead' }, [el('span', { cls: 'dayname', text: day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) }),
-          el('span', { cls: 'daywx', text: wxText(day) })])
-      ]);
-      var items = eventsOn(S.near.events, day);
-      if (!items.length) sec.appendChild(el('div', { cls: 'none', text: 'Nothing scheduled' }));
-      items.forEach(function (ev) { sec.appendChild(agendaRow(ev, day)); });
-      if (i === 0) {
-        var due = choreList().filter(function (x) { return x.st.diff <= 0; });
-        if (due.length) {
-          var link = el('button', { type: 'button', text: due.map(function (x) { return x.c.name; }).join(', ') });
-          link.onclick = function () { setTab('chores'); };
-          sec.appendChild(el('div', { cls: 'duechores' }, ['Chores due: ', link]));
-        }
-      }
-      box.appendChild(sec);
+    var today = startOfDay(new Date()), days = [], count = 8;
+    for (var i = 0; i < 8; i++) { var day = addDays(today, i), items = eventsOn(S.near.events, day); days.push({ day: day, items: items, shown: items.length }); }
+    function lines(d) { return d.shown + (d.shown < d.items.length ? 1 : 0); }
+    function draw() { box.innerHTML = ''; for (var i = 0; i < count; i++) box.appendChild(agendaDay(days[i], i)); }
+    draw();
+    if (!box.clientHeight) return;
+    // Too tall: trim the busiest day (later days first, today last) to "+N more"; if every day is down to one line, drop the last day.
+    for (var g = 0; g < 300 && box.scrollHeight > box.clientHeight + 1; g++) {
+      var best = -1, most = 1;
+      for (var j = count - 1; j >= 1; j--) { if (lines(days[j]) > most) { best = j; most = lines(days[j]); } }
+      if (best < 0 && lines(days[0]) > 1) best = 0;
+      if (best >= 0) { var d = days[best]; d.shown = d.shown === d.items.length ? Math.max(0, d.items.length - 2) : d.shown - 1; }
+      else if (count > 1) count--;
+      else break;
+      draw();
     }
+  }
+  function agendaDay(d, i) {
+    var day = d.day;
+    var sec = el('section', { cls: 'day' + (i === 0 ? ' today' : '') }, [
+      el('div', { cls: 'dayhead' }, [el('span', { cls: 'dayname', text: day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) }),
+        d.items.length ? null : el('span', { cls: 'none', text: 'Nothing scheduled' }),
+        el('span', { cls: 'daywx', text: wxText(day) })])
+    ]);
+    d.items.slice(0, d.shown).forEach(function (ev) { sec.appendChild(agendaRow(ev, day)); });
+    if (d.shown < d.items.length) sec.appendChild(moreButton(d.items.length - d.shown, 'moreb', function () { showDay(day, d.items); }));
+    var ch = choresOn(day, i);
+    if (ch.length) {
+      var link = el('button', { type: 'button', text: ch.map(function (x) { return x.c.name + (x.c.time && x.st.diff >= 0 ? ' (' + fmtHM(x.c.time) + ')' : ''); }).join(', ') });
+      link.onclick = function () { setTab('chores'); };
+      sec.appendChild(el('div', { cls: 'duechores' + (i ? ' later' : '') }, [i ? 'Chores: ' : 'Chores due: ', link]));
+    }
+    return sec;
   }
   function agendaRow(ev, day) {
     var row = el('div', { cls: 'ev' }, [el('span', { cls: 'dot' }), el('span', { cls: 'time', text: timeLabel(ev, day) }), el('span', { text: ev.title }),
@@ -435,21 +532,26 @@
   function renderWeek() {
     var box = $('view-week'); box.innerHTML = '';
     if (!S.near) return;
-    var today = startOfDay(new Date());
+    var today = startOfDay(new Date()), cols = [];
     for (var i = 0; i < 7; i++) {
-      var day = addDays(today, i);
-      var col = el('div', { cls: 'wcol' + (i === 0 ? ' today' : '') }, [
-        el('h3', { text: day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) }),
-        el('div', { cls: 'wx', text: wxText(day) })
-      ]);
-      eventsOn(S.near.events, day).forEach(function (ev) {
-        var b = el('div', { cls: 'wev' + (ev.allDay ? ' allday' : '') }, [ev.allDay ? null : el('span', { cls: 't', text: timeLabel(ev, day) }), ev.title]);
-        b.style.setProperty('--c', colorOf(ev.cal));
-        b.onclick = function () { showEvent(ev); };
-        col.appendChild(b);
-      });
-      box.appendChild(col);
+      var col = el('div', { cls: 'wcol' + (i === 0 ? ' today' : '') });
+      box.appendChild(col); cols.push({ col: col, day: addDays(today, i) });
     }
+    cols.forEach(function (x) {
+      var day = x.day, col = x.col, items = eventsOn(S.near.events, day);
+      fitCell(col, items.length, function (shown) {
+        col.innerHTML = '';
+        col.appendChild(el('h3', { text: day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) }));
+        col.appendChild(el('div', { cls: 'wx', text: wxText(day) }));
+        items.slice(0, shown).forEach(function (ev) {
+          var b = el('div', { cls: 'wev' + (ev.allDay ? ' allday' : '') }, [ev.allDay ? null : el('span', { cls: 't', text: timeLabel(ev, day) }), ev.title]);
+          b.style.setProperty('--c', colorOf(ev.cal));
+          b.onclick = function () { showEvent(ev); };
+          col.appendChild(b);
+        });
+        if (shown < items.length) col.appendChild(moreButton(items.length - shown, 'wmore act', function () { showDay(day, items); }));
+      });
+    });
   }
 
   function renderMonth() {
@@ -466,25 +568,32 @@
     var weeks = Math.round(r.days / 7);
     var grid = el('div', { cls: 'mgrid', style: 'grid-template-rows:auto repeat(' + weeks + ', 1fr)' });
     ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].forEach(function (d) { grid.appendChild(el('div', { cls: 'mdow', text: d })); });
-    var todayK = dayKey(new Date());
+    var todayK = dayKey(new Date()), cells = [];
     for (var i = 0; i < r.days; i++) {
       (function (day) {
         var cell = el('div', { cls: 'mcell' + (day.getMonth() !== S.monthM ? ' other' : '') + (dayKey(day) === todayK ? ' today' : '') },
           [el('span', { cls: 'n', text: String(day.getDate()) })]);
+        grid.appendChild(cell);
         if (events) {
-          var items = eventsOn(events, day), maxShow = weeks > 5 ? 3 : 4;
-          items.slice(0, maxShow).forEach(function (ev) {
-            var m = el('div', { cls: 'mev' + (ev.allDay ? ' allday' : ''), text: (ev.allDay ? '' : fmtTime(new Date(ev.start)).replace(':00', '').replace(' ', '').toLowerCase() + ' ') + ev.title });
-            m.style.setProperty('--c', colorOf(ev.cal));
-            cell.appendChild(m);
+          var items = eventsOn(events, day);
+          cells.push(function () {
+            fitCell(cell, items.length, function (shown) {
+              cell.innerHTML = '';
+              cell.appendChild(el('span', { cls: 'n', text: String(day.getDate()) }));
+              items.slice(0, shown).forEach(function (ev) {
+                var m = el('div', { cls: 'mev' + (ev.allDay ? ' allday' : ''), text: (ev.allDay ? '' : fmtTime(new Date(ev.start)).replace(':00', '').replace(' ', '').toLowerCase() + ' ') + ev.title });
+                m.style.setProperty('--c', colorOf(ev.cal));
+                cell.appendChild(m);
+              });
+              if (shown < items.length) cell.appendChild(el('div', { cls: 'more', text: '+' + (items.length - shown) + ' more' }));
+            });
           });
-          if (items.length > maxShow) cell.appendChild(el('div', { cls: 'more', text: '+' + (items.length - maxShow) + ' more' }));
           cell.onclick = function () { showDay(day, items); };
         }
-        grid.appendChild(cell);
       })(addDays(r.start, i));
     }
     box.appendChild(grid);
+    cells.forEach(function (f) { f(); });
     if (!events) box.appendChild(el('div', { cls: 'none', text: 'Loading...' }));
   }
   function moveMonth(n) {
@@ -500,22 +609,42 @@
     }
     if (!S.chores) { box.appendChild(el('p', { cls: 'none', text: S.choreErr ? 'Could not load chores: ' + S.choreErr : 'Loading chores...' })); return; }
     var list = choreList();
-    var over = list.filter(function (x) { return x.st.diff < 0; }).length, today = list.filter(function (x) { return x.st.diff === 0; }).length;
+    var over = list.filter(function (x) { return x.st.diff < 0 || x.st.late; }).length, today = list.filter(function (x) { return x.st.diff === 0 && !x.st.late; }).length;
     box.appendChild(el('div', { cls: 'chead' }, [el('span', null, [el('b', { text: String(over) }), ' overdue']), el('span', null, [el('b', { text: String(today) }), ' due today']),
       el('span', null, [el('b', { text: String(list.length) }), ' total']), S.choreErr ? el('span', { style: 'color:var(--amber)', text: '(offline: ' + S.choreErr + ')' }) : null]));
-    if (!list.length) box.appendChild(el('div', { cls: 'notice', text: 'No chores yet. Tap "+ Chore" to add one, like "Empty Litter-Robots, every 4 days".' }));
-    list.forEach(function (x) {
-      var c = x.c, st = x.st;
-      var meta = everyText(c) + ' · ' + c.assignee + (c.lastDone ? ' · Last done ' + fmtShort(new Date(c.lastDone)) + (c.lastDoneBy ? ' by ' + c.lastDoneBy : '') : ' · Never done');
-      var body = el('div', { cls: 'body' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'meta', text: meta }), c.notes ? el('div', { cls: 'notes', text: c.notes }) : null]);
-      body.onclick = function () { choreForm(c); };
-      var doneB = el('button', { type: 'button', cls: 'done', text: 'Done' });
-      doneB.onclick = function () { askWho(c); };
-      var card = el('div', { cls: 'chore' }, [body, el('div', { cls: 'due', text: dueText(st) }), doneB]);
-      card.style.setProperty('--s', stateColor(st));
-      box.appendChild(card);
-    });
-    if (S.chores.sheetUrl) box.appendChild(el('p', { cls: 'none', style: 'font-size:16px', text: 'Saved in the "Family Chores" Google Sheet. Tap a chore to edit it.' }));
+    if (!list.length) { box.appendChild(el('div', { cls: 'notice', text: 'No chores yet. Tap "+ Chore" to add one, like "Empty Litter-Robots, every 4 days" or "Trash to curb, every Monday by 7 PM".' })); return; }
+    var grid = el('div', { cls: 'clist' }), foot = el('div', { cls: 'cfoot' });
+    box.appendChild(grid); box.appendChild(foot);
+    foot.appendChild(el('button', { type: 'button', cls: 'act', style: 'visibility:hidden', text: 'Next' })); // holds the footer's height while fitting
+    if (S.choreStart >= list.length) { S.choreStart = 0; S.choreStack = []; }
+    var start = S.choreStart, end = start, visible = grid.clientHeight > 0;
+    // Add cards until the next one would not fit; the rest go on the next page.
+    for (var i = start; i < list.length; i++) {
+      grid.appendChild(choreCard(list[i]));
+      if (visible && i > start && grid.scrollHeight > grid.clientHeight + 1) { grid.removeChild(grid.lastChild); break; }
+      end = i + 1;
+    }
+    foot.innerHTML = '';
+    if (start > 0 || end < list.length) {
+      var prev = button('‹ Prev', 'act', function () { S.choreStart = S.choreStack.pop() || 0; renderChores(); });
+      var next = button('Next ›', 'act', function () { S.choreStack.push(start); S.choreStart = end; renderChores(); });
+      prev.disabled = start === 0; prev.style.opacity = start === 0 ? '.35' : '';
+      next.disabled = end >= list.length; next.style.opacity = end >= list.length ? '.35' : '';
+      foot.appendChild(prev); foot.appendChild(next);
+      foot.appendChild(el('span', { text: (start + 1) + ' to ' + end + ' of ' + list.length }));
+    }
+    foot.appendChild(el('span', { style: 'margin-left:auto', text: 'Saved in the "Family Chores" Google Sheet. Tap a chore to edit it.' }));
+  }
+  function choreCard(x) {
+    var c = x.c, st = x.st;
+    var meta = everyText(c) + ' · ' + c.assignee + (c.lastDone ? ' · Last done ' + fmtShort(new Date(c.lastDone)) + (c.lastDoneBy ? ' by ' + c.lastDoneBy : '') : ' · Never done');
+    var body = el('div', { cls: 'body' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'meta', text: meta }), c.notes ? el('div', { cls: 'notes', text: c.notes }) : null]);
+    body.onclick = function () { choreForm(c); };
+    var doneB = el('button', { type: 'button', cls: 'done', text: 'Done' });
+    doneB.onclick = function () { askWho(c); };
+    var card = el('div', { cls: 'chore' }, [body, el('div', { cls: 'due', text: dueText(st, c) }), doneB]);
+    card.style.setProperty('--s', stateColor(st));
+    return card;
   }
 
   // ---------- Modals ----------
@@ -601,46 +730,92 @@
   }
 
   function choreForm(c) {
-    var editing = !!c; c = c || { name: '', every: 1, unit: 'days', assignee: 'Anyone', notes: '' };
-    var name = el('input', { type: 'text', value: c.name, placeholder: 'e.g. Empty Litter-Robots' });
-    var every = el('input', { type: 'number', min: '1', max: '1000', value: String(c.every), inputmode: 'numeric' });
-    var unit = el('select'); ['days', 'weeks', 'months'].forEach(function (u) { var o = el('option', { value: u, text: u }); if (u === c.unit) o.selected = true; unit.appendChild(o); });
-    var who = el('select'); ['Anyone'].concat((S.chores && S.chores.people) || ['Skylar', 'Bridgett']).forEach(function (p) {
-      var o = el('option', { value: p, text: p }); if (p === c.assignee) o.selected = true; who.appendChild(o);
-    });
-    var notes = el('textarea', { rows: '3', placeholder: 'Optional' }); notes.value = c.notes;
+    var editing = !!c;
+    c = c || { name: '', every: 1, unit: 'days', assignee: 'Anyone', notes: '', schedule: 'after', days: '', time: '', start: null };
+    var v3 = feedV3(), kind = sched(c), today = dayKey(new Date());
+    function opts(sel, list, value) {
+      sel.innerHTML = '';
+      list.forEach(function (o) { var x = el('option', { value: String(o[0]), text: o[1] }); if (String(o[0]) === String(value)) x.selected = true; sel.appendChild(x); });
+    }
+    var name = el('input', { type: 'text', value: c.name, placeholder: 'e.g. Empty Litter-Robots, or Trash to curb' });
+    var repeat = el('select');
+    opts(repeat, [['after', 'Every so often, counted from when it was last done'], ['weekdays', 'On set days of the week (like trash day)'], ['monthday', 'On a day of the month (like the 1st)']], kind);
+    // Every so often
+    var every = el('input', { type: 'number', min: '1', max: '1000', value: String(kind === 'after' ? c.every : 1), inputmode: 'numeric' });
+    var unit = el('select'); opts(unit, [['days', 'days'], ['weeks', 'weeks'], ['months', 'months']], kind === 'after' ? c.unit : 'days');
+    // Set days
+    var picked = kind === 'weekdays' ? choreDays(c) : [];
+    var wdays = el('div', { cls: 'wdays' }, DOW.map(function (d, i) {
+      var b = el('button', { type: 'button', cls: picked.indexOf(i) >= 0 ? 'on' : '', text: d });
+      b.onclick = function () { var k = picked.indexOf(i); if (k >= 0) picked.splice(k, 1); else picked.push(i); b.classList.toggle('on', k < 0); };
+      return b;
+    }));
+    var mday = el('select'); opts(mday, Array.apply(null, Array(31)).map(function (_, i) { return [i + 1, ordinal(i + 1) + (i >= 28 ? ' (or the last day)' : '')]; }), kind === 'monthday' ? c.days : 1);
+    var often = el('select');
+    var time = el('input', { type: 'time', value: c.time || '' });
+    var start = el('input', { type: 'date', value: c.start || today });
+    function fillOften() {
+      var k = repeat.value, cur = often.value || (k === kind ? c.every : 1), list = [];
+      for (var n = 1; n <= (k === 'weekdays' ? 8 : 12); n++) list.push([n, n === 1 ? (k === 'weekdays' ? 'Every week' : 'Every month') : 'Every ' + n + (k === 'weekdays' ? ' weeks' : ' months')]);
+      opts(often, list, cur);
+    }
+    var afterBox = el('div', { cls: 'row' }, [field('Repeat every', every), field('Unit', unit)]);
+    var weekF = field('Days', wdays), mdayF = field('Day of the month', mday);
+    var startF = field('First one on or after (sets which weeks or months count)', start);
+    var fixedBox = el('div', null, [weekF, mdayF, el('div', { cls: 'row' }, [field('How often', often), field('By what time (optional)', time)]), startF]);
+    var who = el('select'); opts(who, ['Anyone'].concat((S.chores && S.chores.people) || ['Skylar', 'Bridgett']).map(function (p) { return [p, p]; }), c.assignee);
+    var notes = el('textarea', { rows: '2', placeholder: 'Optional' }); notes.value = c.notes;
     var err = el('div', { cls: 'err' });
-    var startSel, lastDate, lastDateF;
-    var kids = [el('h2', { text: editing ? 'Edit chore' : 'New chore' }), field('Chore', name),
-      el('div', { cls: 'row' }, [field('Repeat every', every), field('Unit', unit)]), field('Who', who), field('Notes', notes)];
+    var startSel, lastDate, lastF;
     if (editing) {
       lastDate = el('input', { type: 'date', value: c.lastDone ? dayKey(new Date(c.lastDone)) : '' });
-      kids.push(field('Last done (change only to fix a mistake; blank means due now)', lastDate));
+      lastF = field('Last done (change only to fix a mistake; blank means due now)', lastDate);
     } else {
       startSel = el('select');
-      [['now', 'Starts counting today (first due one interval from now)'], ['never', 'Due now'], ['date', 'Last done on a past date...']].forEach(function (o) {
-        startSel.appendChild(el('option', { value: o[0], text: o[1] }));
-      });
-      lastDate = el('input', { type: 'date', value: dayKey(new Date()) });
-      lastDateF = field('Last done on', lastDate); lastDateF.style.display = 'none';
+      opts(startSel, [['now', 'Starts counting today (first due one interval from now)'], ['never', 'Due now'], ['date', 'Last done on a past date...']], 'now');
+      lastDate = el('input', { type: 'date', value: today });
+      var lastDateF = field('Last done on', lastDate);
       startSel.onchange = function () { lastDateF.style.display = startSel.value === 'date' ? 'block' : 'none'; };
-      kids.push(field('First due', startSel), lastDateF);
+      lastF = el('div', null, [field('First due', startSel), lastDateF]);
+      lastDateF.style.display = 'none';
     }
-    kids.push(err);
+    function sync() {
+      var k = repeat.value;
+      afterBox.style.display = k === 'after' ? 'flex' : 'none';
+      lastF.style.display = k === 'after' ? 'block' : 'none';
+      fixedBox.style.display = k === 'after' ? 'none' : 'block';
+      weekF.style.display = k === 'weekdays' ? 'block' : 'none';
+      mdayF.style.display = k === 'monthday' ? 'block' : 'none';
+      startF.style.display = (k !== 'after' && often.value !== '1') ? 'block' : 'none';
+    }
+    repeat.onchange = function () { often.value = ''; fillOften(); sync(); };
+    often.onchange = sync;
+    fillOften();
+    var kids = [el('h2', { text: editing ? 'Edit chore' : 'New chore' }), field('Chore', name),
+      v3 ? field('Repeats', repeat) : null, afterBox, fixedBox, lastF,
+      el('div', { cls: 'row' }, [field('Who', who), field('Notes', notes)]), err];
     var saveB = button(editing ? 'Save' : 'Add chore', 'primary', function () {
-      var n = parseInt(every.value, 10);
       if (!name.value.trim()) { err.textContent = 'Type the chore name.'; return; }
-      if (!(n >= 1)) { err.textContent = 'Repeat every must be 1 or more.'; return; }
-      var p = { action: editing ? 'updateChore' : 'addChore', name: name.value.trim(), every: n, unit: unit.value, assignee: who.value, notes: notes.value };
-      if (editing) {
-        p.id = c.id;
-        var old = c.lastDone ? dayKey(new Date(c.lastDone)) : '';
-        if (lastDate.value !== old) p.lastDone = lastDate.value || 'never';
+      var k = v3 ? repeat.value : 'after';
+      var p = { action: editing ? 'updateChore' : 'addChore', name: name.value.trim(), assignee: who.value, notes: notes.value };
+      if (editing) p.id = c.id;
+      if (k === 'after') {
+        var n = parseInt(every.value, 10);
+        if (!(n >= 1)) { err.textContent = 'Repeat every must be 1 or more.'; return; }
+        p.every = n; p.unit = unit.value; if (v3) p.schedule = 'after';
+        if (editing) {
+          var old = c.lastDone ? dayKey(new Date(c.lastDone)) : '';
+          if (lastDate.value !== old) p.lastDone = lastDate.value || 'never';
+        } else p.lastDone = startSel.value === 'date' ? lastDate.value : startSel.value;
       } else {
-        p.lastDone = startSel.value === 'date' ? lastDate.value : startSel.value;
+        if (k === 'weekdays' && !picked.length) { err.textContent = 'Tap at least one day.'; return; }
+        p.schedule = k; p.every = often.value;
+        p.days = k === 'weekdays' ? picked.slice().sort().join(',') : mday.value;
+        p.time = time.value; p.start = often.value === '1' ? (c.start || today) : (start.value || today);
+        if (!editing) p.lastDone = 'never';
       }
       busy(saveB, true); err.textContent = '';
-      api(p).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast(editing ? 'Saved' : 'Added "' + p.name + '"'); renderChores(); renderBadge(); })
+      api(p).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast(editing ? 'Saved' : 'Added "' + p.name + '"'); renderView(); renderBadge(); })
         .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
     });
     var row = [saveB, button('Cancel', '', closeModal)];
@@ -649,13 +824,14 @@
       var arch = button('Archive', 'danger', function () {
         if (!armed) { armed = true; arch.textContent = 'Tap again to archive'; return; }
         busy(arch, true);
-        api({ action: 'archiveChore', id: c.id }).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast('Archived "' + c.name + '"'); renderChores(); renderBadge(); })
+        api({ action: 'archiveChore', id: c.id }).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast('Archived "' + c.name + '"'); renderView(); renderBadge(); })
           .catch(function (e) { busy(arch, false); err.textContent = e.message; });
       });
       row.push(arch);
     }
     kids.push(btns(row));
     openModal(kids);
+    sync();
     if (!editing) setTimeout(function () { name.focus(); }, 50);
   }
 
@@ -665,10 +841,11 @@
     var row = el('div', { cls: 'who' }, people.map(function (p) {
       var b = button(p, '', function () {
         Array.prototype.forEach.call(row.children, function (x) { busy(x, true); });
-        api({ action: 'doneChore', id: c.id, by: p }).then(function (j) {
-          S.chores = j; save(LS.chores, j); closeModal(); renderChores(); renderBadge(); renderAgenda();
-          toast(c.name + ' done by ' + p, 'Undo', function () {
-            api({ action: 'undoDone', id: c.id }).then(function (j2) { S.chores = j2; save(LS.chores, j2); renderChores(); renderBadge(); toast('Undone'); })
+        var forDay = doneForTarget(c);
+        api({ action: 'doneChore', id: c.id, by: p, doneFor: forDay }).then(function (j) {
+          S.chores = j; save(LS.chores, j); closeModal(); renderView(); renderBadge();
+          toast(c.name + ' done by ' + p + (forDay ? ' (for ' + fmtShort(parseDay(forDay)) + ')' : ''), 'Undo', function () {
+            api({ action: 'undoDone', id: c.id }).then(function (j2) { S.chores = j2; save(LS.chores, j2); renderView(); renderBadge(); toast('Undone'); })
               .catch(function (e) { toast('Undo failed: ' + e.message); });
           });
         }).catch(function (e) { Array.prototype.forEach.call(row.children, function (x) { busy(x, false); }); err.textContent = e.message; });
@@ -682,7 +859,7 @@
     var f = el('input', { type: 'text', value: feed || '', autocapitalize: 'off', autocomplete: 'off' });
     var k = el('input', { type: 'text', value: key || '', autocapitalize: 'off', autocomplete: 'off' });
     openModal([el('h2', { text: 'Settings' }),
-      el('div', { cls: 'detail dim', text: 'Page version 3 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
+      el('div', { cls: 'detail dim', text: 'Page version 4 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
       field('Feed URL', f), field('Key', k),
       btns([button('Save', 'primary', function () { localStorage.setItem(LS.feed, f.value.trim()); localStorage.setItem(LS.key, k.value.trim()); location.reload(); }),
         button('Reload page', '', function () { location.reload(); }), button('Close', '', closeModal)])]);
@@ -700,6 +877,7 @@
 
   // ---------- Tabs, clock, timers ----------
   function setTab(t) {
+    if (t === 'chores' && S.tab !== 'chores') { S.choreStart = 0; S.choreStack = []; }
     S.tab = t; save(LS.tab, t); renderTabs(); renderView();
     if (t === 'month' && !S.month) loadMonth();
     if (t === 'chores' && v2() && !S.chores) loadChores();
@@ -713,7 +891,11 @@
     var now = new Date();
     $('hm').textContent = fmtTime(now).replace(/ (AM|PM)$/, '');
     $('sec').textContent = ':' + pad(now.getSeconds());
-    $('date').textContent = now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    var dl = [now.toLocaleDateString('en-US', { weekday: 'long' }), now.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })];
+    if ($('date').getAttribute('data-v') !== dl.join('|')) {
+      $('date').setAttribute('data-v', dl.join('|')); $('date').innerHTML = '';
+      dl.forEach(function (t) { $('date').appendChild(el('span', { text: t })); });
+    }
     var dk = dayKey(now);
     if (dk !== S.lastDayKey) { // midnight: roll the agenda, recount chores, reload data
       var first = !S.lastDayKey; S.lastDayKey = dk;
@@ -741,6 +923,11 @@
       location.reload();
     };
   }
+
+  // No pinch zoom (Safari ignores user-scalable=no), and refit the view when the screen rotates.
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); });
+  var fitTimer = null;
+  window.addEventListener('resize', function () { clearTimeout(fitTimer); fitTimer = setTimeout(renderView, 250); });
 
   tick(); setInterval(tick, 1000);
   refreshAll();
