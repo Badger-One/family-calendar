@@ -1,5 +1,6 @@
 <!DOCTYPE html>
-<!-- Family calendar page, version 5 (2026-12-02): adds night dimming (10 PM to 6 AM, tap to wake), and on today
+<!-- Family calendar page, version 6 (2026-12-02): the Chores tab shows only what is due; "Coming up" lists the rest.
+     Version 5 (2026-12-02): adds night dimming (10 PM to 6 AM, tap to wake), and on today
      the next event is highlighted with a countdown while finished events fade; the Chores tab shows how many chores
      each person did this week (needs feed version 4).
      Version 4 (2026-12-02): Agenda, Week, Month and Chores tabs, weather,
@@ -113,6 +114,8 @@
   .chead { display:flex; flex-wrap:wrap; align-items:center; gap:4px 16px; font-size:22px; margin:4px 0 10px; color:var(--dim); }
   .chead b { color:var(--fg); }
   .chead .score { margin-left:auto; white-space:nowrap; }
+  .chead .seg { font-size:20px; padding:8px 16px; border-radius:10px; border:1px solid #555; background:#222; color:var(--fg); }
+  .chead .seg.on { background:var(--fg); color:#000; border-color:var(--fg); font-weight:600; }
   .chore { display:flex; align-items:center; gap:14px; background:var(--panel); border-radius:12px; padding:12px 14px; border-left:8px solid var(--s); min-width:0; }
   .chore .body { flex:1; min-width:0; }
   .chore .name { font-size:26px; font-weight:600; }
@@ -220,7 +223,8 @@
     wx: load(LS.wx, null),
     lastOk: null, err: '', choreErr: '',
     lastDayKey: '',
-    choreStart: 0, choreStack: []   // chores paging: first chore shown, and earlier pages' starts
+    choreStart: 0, choreStack: [],  // chores paging: first chore shown, and earlier pages' starts
+    choreMode: 'due'                // Chores tab shows 'due' (overdue, today, never done) or 'later' (the rest)
   };
   if (S.near) S.lastOk = new Date(S.near.generated);
   var now0 = new Date(); S.monthY = now0.getFullYear(); S.monthM = now0.getMonth();
@@ -658,11 +662,17 @@
       return;
     }
     if (!S.chores) { box.appendChild(el('p', { cls: 'none', text: S.choreErr ? 'Could not load chores: ' + S.choreErr : 'Loading chores...' })); return; }
-    var list = choreList();
-    var over = list.filter(function (x) { return x.st.diff < 0 || x.st.late; }).length, today = list.filter(function (x) { return x.st.diff === 0 && !x.st.late; }).length;
-    box.appendChild(el('div', { cls: 'chead' }, [el('span', null, [el('b', { text: String(over) }), ' overdue']), el('span', null, [el('b', { text: String(today) }), ' due today']),
-      el('span', null, [el('b', { text: String(list.length) }), ' total']), S.choreErr ? el('span', { style: 'color:var(--amber)', text: '(offline: ' + S.choreErr + ')' }) : null]));
+    var all = choreList();
+    var over = all.filter(function (x) { return x.st.diff < 0 || x.st.late; }).length, today = all.filter(function (x) { return x.st.diff === 0 && !x.st.late; }).length;
+    // Only what is due shows at first; "Coming up" lists the rest, so they can still be done early or edited.
+    var due = all.filter(function (x) { return x.st.diff <= 0; }), later = all.filter(function (x) { return x.st.diff > 0; });
+    var list = S.choreMode === 'later' ? later : due;
+    function seg(mode, text) { return button(text, 'seg' + (S.choreMode === mode ? ' on' : ''), function () { if (S.choreMode !== mode) { S.choreMode = mode; S.choreStart = 0; S.choreStack = []; renderChores(); } }); }
+    box.appendChild(el('div', { cls: 'chead' }, [seg('due', 'Due now (' + due.length + ')'), seg('later', 'Coming up (' + later.length + ')'),
+      el('span', null, [el('b', { text: String(over) }), ' overdue']), el('span', null, [el('b', { text: String(today) }), ' due today']),
+      S.choreErr ? el('span', { style: 'color:var(--amber)', text: '(offline: ' + S.choreErr + ')' }) : null]));
     var score = scoreLine(); if (score) box.firstChild.appendChild(score);
+    if (!list.length && all.length) { box.appendChild(el('div', { cls: 'notice', text: S.choreMode === 'later' ? 'Nothing coming up. Everything is due now.' : 'All caught up: nothing is due. Tap "Coming up" to do one early.' })); return; }
     if (!list.length) { box.appendChild(el('div', { cls: 'notice', text: 'No chores yet. Tap "+ Chore" to add one, like "Empty Litter-Robots, every 4 days" or "Trash to curb, every Monday by 7 PM".' })); return; }
     var grid = el('div', { cls: 'clist' }), foot = el('div', { cls: 'cfoot' });
     box.appendChild(grid); box.appendChild(foot);
@@ -925,7 +935,7 @@
     var f = el('input', { type: 'text', value: feed || '', autocapitalize: 'off', autocomplete: 'off' });
     var k = el('input', { type: 'text', value: key || '', autocapitalize: 'off', autocomplete: 'off' });
     openModal([el('h2', { text: 'Settings' }),
-      el('div', { cls: 'detail dim', text: 'Page version 5 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
+      el('div', { cls: 'detail dim', text: 'Page version 6 · Feed version ' + ((S.near && S.near.version) || 1) + (S.wx ? ' · Weather: ' + S.wx.name : '') }),
       field('Feed URL', f), field('Key', k),
       btns([button('Save', 'primary', function () { localStorage.setItem(LS.feed, f.value.trim()); localStorage.setItem(LS.key, k.value.trim()); location.reload(); }),
         button('Reload page', '', function () { location.reload(); }), button('Close', '', closeModal)])]);
@@ -943,7 +953,7 @@
 
   // ---------- Tabs, clock, timers ----------
   function setTab(t) {
-    if (t === 'chores' && S.tab !== 'chores') { S.choreStart = 0; S.choreStack = []; }
+    if (t === 'chores' && S.tab !== 'chores') { S.choreStart = 0; S.choreStack = []; S.choreMode = 'due'; }
     S.tab = t; save(LS.tab, t); renderTabs(); renderView();
     if (t === 'month' && !S.month) loadMonth();
     if (t === 'chores' && v2() && !S.chores) loadChores();
