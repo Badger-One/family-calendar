@@ -178,6 +178,26 @@
   .tcols { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; height:100%; }
   .tcol { background:var(--panel); border-radius:18px; box-shadow:var(--shadow); padding:12px; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:3px solid transparent; }
   .tcol.drop { border-color:var(--accent); background:var(--accentbg); }
+  .mcellm.drop { outline:3px solid var(--accent); outline-offset:-3px; }
+  .meal { touch-action:none; user-select:none; -webkit-user-select:none; }
+  .sug { display:flex; flex-wrap:wrap; gap:8px; margin:8px 0 4px; min-height:44px; }
+  .chip2 { font-size:19px; padding:6px 12px; border-radius:20px; border:1px solid var(--line); background:var(--panel2); color:var(--fg); }
+  .chip2.on { border-color:var(--accent); background:var(--accentbg); }
+  .dishlist .lline { padding:8px 0; }
+  #cook { position:fixed; inset:0; z-index:60; background:var(--bg); display:none; flex-direction:column; padding:16px 20px; gap:12px; }
+  #cook.on { display:flex; }
+  .cookhead { display:flex; align-items:center; gap:12px; flex:none; }
+  .cookhead .spacer { flex:1; }
+  .cookhead .act { font-size:22px; padding:10px 20px; }
+  .cookhead h1 { margin:0; font-size:32px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+  .cookstage { flex:1; min-height:0; overflow:hidden; display:flex; justify-content:center; align-items:flex-start; }
+  .cookpage { position:relative; background:#fff; box-shadow:0 6px 24px rgba(0,0,0,.18); overflow:hidden; max-height:100%; }
+  .cookpage canvas { display:block; transition:transform .25s; }
+  .cookhint { position:absolute; right:10px; bottom:10px; font-size:18px; background:rgba(0,0,0,.6); color:#fff; padding:4px 10px; border-radius:12px; }
+  .cookmsg { font-size:24px; color:var(--dim); margin-top:40px; }
+  .cookfoot { display:flex; align-items:center; justify-content:space-between; flex:none; }
+  .cookfoot .pg { font-size:22px; color:var(--dim); }
+  .cookfoot .big { font-size:26px; padding:16px 28px; }
   .thead { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
   .thead .n { font-size:26px; font-weight:600; }
   .thead .c { font-size:18px; color:var(--dim); }
@@ -310,12 +330,13 @@
   </form>
 </div>
 <div id="overlay"><div id="modal"></div></div>
+<div id="cook"></div>
 <div id="night"><div id="night-clock"></div></div>
 <div id="toast"><span id="toast-msg"></span><button id="toast-btn" type="button"></button></div>
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 8;
+  var PAGE_VERSION = 9;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -365,6 +386,7 @@
   function feedVersion() { return (S.near && S.near.version) || 1; }
   function v2() { return feedVersion() >= 2; }
   function hasMeals() { return feedVersion() >= 5; }
+  function hasDishes() { return feedVersion() >= 6; }
   function el(tag, props, kids) {
     var e = document.createElement(tag);
     if (props) Object.keys(props).forEach(function (k) {
@@ -1018,7 +1040,7 @@
     var t = el('div', { cls: 'task' }, [el('div', { cls: 'body2' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'due', text: dueText(st, c) }), el('div', { cls: 'meta', text: meta })]), doneB]);
     t.style.setProperty('--s', stateColor(st));
     t.onclick = function () { if (dragJustEnded) return; if (inModal) closeModal(); choreForm(c); };
-    if (!inModal) t.onpointerdown = function (e) { if (e.target !== doneB) startDrag(e, t, c); };
+    if (!inModal) t.onpointerdown = function (e) { if (e.target !== doneB) startDrag(e, t, { sel: '.tcol', skip: function (col) { return col.getAttribute('data-person') === owner(c); }, drop: function (col) { dropChore(c, col); } }); };
     return t;
   }
   function taskList(p, items) {
@@ -1028,7 +1050,8 @@
   }
   // Drag: press on a card and move more than a few pixels; a copy follows the finger and the column under it lights up.
   var drag = null, dragJustEnded = false;
-  function startDrag(e, cardEl, c) { drag = { x: e.clientX, y: e.clientY, card: cardEl, c: c, ghost: null, over: null, id: e.pointerId }; }
+  // o.sel: what can be dropped on; o.skip(target): true where dropping changes nothing; o.drop(target) does the move.
+  function startDrag(e, cardEl, o) { drag = { x: e.clientX, y: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId }; }
   document.addEventListener('pointermove', function (e) {
     if (!drag || e.pointerId !== drag.id) return;
     if (!drag.ghost) {
@@ -1040,8 +1063,8 @@
     }
     e.preventDefault();
     drag.ghost.style.left = (e.clientX - drag.dx) + 'px'; drag.ghost.style.top = (e.clientY - drag.dy) + 'px';
-    var under = document.elementFromPoint(e.clientX, e.clientY), col = under && under.closest ? under.closest('.tcol') : null;
-    if (col && col.getAttribute('data-person') === owner(drag.c)) col = null;
+    var under = document.elementFromPoint(e.clientX, e.clientY), col = under && under.closest ? under.closest(drag.o.sel) : null;
+    if (col && drag.o.skip(col)) col = null;
     if (drag.over && drag.over !== col) drag.over.classList.remove('drop');
     if (col) col.classList.add('drop');
     drag.over = col;
@@ -1054,7 +1077,10 @@
     dragJustEnded = true; setTimeout(function () { dragJustEnded = false; }, 400);
     if (!d.over || e.type === 'pointercancel') { if (d.over) d.over.classList.remove('drop'); return; }
     d.over.classList.remove('drop');
-    var to = d.over.getAttribute('data-person'), from = d.c.assignee;
+    d.o.drop(d.over);
+  }
+  function dropChore(c, col) {
+    var d = { c: c }, to = col.getAttribute('data-person'), from = c.assignee;
     d.c.assignee = to; renderTasks(); renderView(); // show it moved right away; the feed confirms
     api({ action: 'updateChore', id: d.c.id, assignee: to }).then(function (j) {
       S.chores = j; save(LS.chores, j); renderView(); toast(d.c.name + ' → ' + (to === 'Anyone' ? 'Unassigned' : to));
@@ -1078,6 +1104,7 @@
     if (!isThis) tools.appendChild(button('This week', 'act', function () { go(null); }));
     if (S.mealErr) tools.appendChild(el('span', { style: 'color:var(--amber);font-size:18px', text: '(offline: ' + S.mealErr + ')' }));
     tools.appendChild(el('span', { cls: 'spacer' }));
+    if (hasDishes()) tools.appendChild(button('Dishes', 'act', function () { dishList(0); }));
     tools.appendChild(button('+ Leftover', 'act', function () { leftoverForm(); }));
     tools.appendChild(button('+ Meal', 'act primary', function () { mealForm(dayKey(from), 'dinner'); }));
 
@@ -1107,12 +1134,18 @@
       for (var i = 0; i < 7; i++) (function (dk) {
         var items = S.meals.meals.filter(function (m) { return m.date === dk && m.slot === sl; });
         var cell = el('div', { cls: 'mcellm tap' }); cell.style.setProperty('--sbg', 'var(--' + sl + ')');
+        cell.setAttribute('data-date', dk); cell.setAttribute('data-slot', sl);
         cell.onclick = function () { mealForm(dk, sl); };
         grid.appendChild(cell);
         cells.push(function () {
           fitCell(cell, items.length, function (shown) {
             cell.innerHTML = '';
-            items.slice(0, shown).forEach(function (m) { var b = el('div', { cls: 'meal', text: m.name }); b.onclick = function (e) { e.stopPropagation(); mealMenu(m); }; cell.appendChild(b); });
+            items.slice(0, shown).forEach(function (m) {
+              var dish = dishFor(m.name), b = el('div', { cls: 'meal', text: (dish && dish.recipe ? '📖 ' : '') + m.name });
+              b.onclick = function (e) { e.stopPropagation(); if (dragJustEnded) return; mealMenu(m); };
+              b.onpointerdown = function (e) { e.stopPropagation(); startDrag(e, b, { sel: '.mcellm', skip: function (t) { return t.getAttribute('data-date') === m.date && t.getAttribute('data-slot') === m.slot; }, drop: function (t) { dropMeal(m, t); } }); };
+              cell.appendChild(b);
+            });
             if (shown < items.length) cell.appendChild(el('div', { cls: 'more', text: '+' + (items.length - shown) + ' more' }));
           });
         });
@@ -1127,13 +1160,26 @@
     var sl = el('select'); SLOTS.forEach(function (s) { var o = el('option', { value: s, text: SLOT_NAME[s] }); if (s === slot) o.selected = true; sl.appendChild(o); });
     var notes = el('input', { type: 'text', placeholder: 'Optional' });
     var err = el('div', { cls: 'err' });
+    // Saved dishes as tap-to-fill chips, most planned first, narrowed as you type.
+    var sug = el('div', { cls: 'sug' });
+    function suggest() {
+      sug.innerHTML = '';
+      var q = name.value.trim().toLowerCase(), list = dishes().filter(function (d) { return !q || d.name.toLowerCase().indexOf(q) >= 0; });
+      list.slice(0, 8).forEach(function (d) {
+        var b = el('button', { type: 'button', cls: 'chip2' + (d.name.toLowerCase() === q ? ' on' : ''), text: (d.recipe ? '📖 ' : '') + d.name });
+        b.onclick = function () { name.value = d.name; suggest(); };
+        sug.appendChild(b);
+      });
+      if (q && !list.length) sug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'New dish: it gets saved to the list.' }));
+    }
+    name.oninput = suggest; suggest();
     var saveB = button('Add meal', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type what the meal is.'; return; }
       busy(saveB, true);
       api(mealParams({ action: 'addMeal', name: name.value.trim(), date: date.value, slot: sl.value, notes: notes.value })).then(function (j) { closeModal(); gotMeals(j); toast('Added ' + name.value.trim()); })
         .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
     });
-    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
+    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), sug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
   }
   function mealMenu(m) {
@@ -1143,9 +1189,133 @@
       api(mealParams({ action: 'removeMeal', id: m.id })).then(function (j) { closeModal(); gotMeals(j); toast('Removed ' + m.name); })
         .catch(function (e) { busy(rm, false); err.textContent = e.message; });
     });
+    var dish = dishFor(m.name), hasRec = !!(dish && dish.recipe);
     openModal([el('h2', { text: m.name }), el('div', { cls: 'detail dim', text: SLOT_NAME[m.slot] + ', ' + fmtLong(parseDay(m.date)) }), m.notes ? el('div', { cls: 'detail', text: m.notes }) : null,
-      err, btns([button('Close', 'primary', closeModal), button('+ Another ' + SLOT_NAME[m.slot].toLowerCase(), '', function () { mealForm(m.date, m.slot); }), rm])]);
+      err, btns([hasRec ? button('📖 Open recipe', 'primary', function () { closeModal(); openRecipe(dish.recipe, m.name); }) : null,
+        button('Close', hasRec ? '' : 'primary', closeModal), dish ? button('Edit dish', '', function () { dishForm(dish); }) : null, button('+ Another ' + SLOT_NAME[m.slot].toLowerCase(), '', function () { mealForm(m.date, m.slot); }), rm])]);
   }
+  function dishes() { return (S.meals && S.meals.dishes) || []; }
+  function dishFor(name) { var k = String(name).trim().toLowerCase(); return dishes().filter(function (d) { return d.name.trim().toLowerCase() === k; })[0] || null; }
+  function dropMeal(m, cell) {
+    var date = cell.getAttribute('data-date'), slot = cell.getAttribute('data-slot'), old = { date: m.date, slot: m.slot };
+    m.date = date; m.slot = slot; renderMeals(); // show it moved right away; the feed confirms
+    api(mealParams({ action: 'moveMeal', id: m.id, date: date, slot: slot })).then(function (j) {
+      gotMeals(j); toast(m.name + ' \u2192 ' + SLOT_NAME[slot].toLowerCase() + ', ' + fmtShort(parseDay(date)));
+    }).catch(function (e) { m.date = old.date; m.slot = old.slot; renderMeals(); toast('Could not move it: ' + e.message); });
+  }
+  // The saved dish list, 8 to a page so the box never scrolls.
+  function dishList(page) {
+    var all = dishes(), per = 8, pages = Math.max(1, Math.ceil(all.length / per));
+    page = Math.min(Math.max(0, page), pages - 1);
+    var box = el('div', { cls: 'dishlist' });
+    all.slice(page * per, page * per + per).forEach(function (d) {
+      var r = el('div', { cls: 'lline tap' }, [el('span', { cls: 'ln', text: (d.recipe ? '\uD83D\uDCD6 ' : '') + d.name }), el('span', { cls: 'la dim', text: d.uses ? 'planned ' + d.uses + 'x' : '' })]);
+      r.onclick = function () { dishForm(d); }; box.appendChild(r);
+    });
+    if (!all.length) box.appendChild(el('div', { cls: 'none', text: 'No dishes yet. Every meal you plan is saved here.' }));
+    openModal([el('h2', { text: 'Dishes' }), el('div', { cls: 'detail dim', text: 'The meal form suggests these. Tap one to rename it, link a recipe, or remove it.' }), box,
+      btns([button('+ Dish', 'primary', function () { dishForm(null); }), pages > 1 ? button('\u2039 Prev', '', function () { dishList(page - 1); }) : null,
+        pages > 1 ? el('span', { cls: 'dim', style: 'font-size:18px', text: (page + 1) + ' of ' + pages }) : null,
+        pages > 1 ? button('Next \u203A', '', function () { dishList(page + 1); }) : null, button('Close', '', closeModal)])]);
+  }
+  function dishForm(d) {
+    var name = el('input', { type: 'text', value: d ? d.name : '', placeholder: 'e.g. Chicken stir fry' });
+    var notes = el('input', { type: 'text', value: d ? d.notes : '', placeholder: 'Optional' });
+    var rec = el('select'); rec.appendChild(el('option', { value: d ? d.recipe : '', text: d && d.recipe ? 'Loading...' : 'No recipe' }));
+    var recNote = el('div', { cls: 'detail dim', style: 'font-size:18px', text: 'Loading recipes...' });
+    // A new dish picks the recipe whose name matches, if there is one.
+    function autoPick() { var q = name.value.trim().toLowerCase(); if (!q || rec.value) return; [].forEach.call(rec.options, function (o) { if (o.text.toLowerCase() === q) rec.value = o.value; }); }
+    function fillRecipes(list, folder) {
+      rec.innerHTML = ''; rec.appendChild(el('option', { value: '', text: 'No recipe' }));
+      list.forEach(function (r) { rec.appendChild(el('option', { value: r.id, text: r.name })); });
+      if (d && d.recipe && !list.some(function (r) { return r.id === d.recipe; })) rec.appendChild(el('option', { value: d.recipe, text: '(no longer in the folder)' }));
+      rec.value = d ? d.recipe : '';
+      recNote.textContent = folder ? list.length + ' recipes in "' + folder + '"' : 'No "Family Recipes" folder shared with the dashboard yet.';
+      if (!d) autoPick();
+    }
+    name.oninput = function () { if (!d) autoPick(); };
+    loadRecipes().then(function (j) { fillRecipes(j.recipes, j.folder); }).catch(function (e) { recNote.textContent = 'Could not load recipes: ' + e.message; });
+    var err = el('div', { cls: 'err' });
+    var saveB = button(d ? 'Save' : 'Add dish', 'primary', function () {
+      if (!name.value.trim()) { err.textContent = 'Type the dish name.'; return; }
+      busy(saveB, true);
+      var p = d ? { action: 'updateDish', id: d.id, name: name.value.trim(), notes: notes.value, recipe: rec.value } : { action: 'addDish', name: name.value.trim(), notes: notes.value, recipe: rec.value };
+      api(mealParams(p)).then(function (j) { gotMeals(j); toast((d ? 'Saved ' : 'Added ') + name.value.trim()); dishList(0); })
+        .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
+    });
+    var armed = false, rm = d ? button('Remove', 'danger', function () {
+      if (!armed) { armed = true; rm.textContent = 'Tap again to remove'; return; }
+      busy(rm, true);
+      api(mealParams({ action: 'archiveDish', id: d.id })).then(function (j) { gotMeals(j); toast('Removed ' + d.name + ' from the list'); dishList(0); })
+        .catch(function (e) { busy(rm, false); err.textContent = e.message; });
+    }) : null;
+    openModal([el('h2', { text: d ? 'Edit dish' : 'New dish' }), field('Name', name),
+      el('div', { cls: 'row' }, [field('Recipe', rec), d && d.recipe ? el('div', { style: 'align-self:end' }, [button('\uD83D\uDCD6 Open', '', function () { closeModal(); openRecipe(d.recipe, d.name); })]) : null]), recNote,
+      field('Notes', notes), d ? el('div', { cls: 'detail dim', style: 'font-size:18px', text: 'Renaming also renames the meals already planned with it. Remove only takes it off the list.' }) : null,
+      err, btns([saveB, button('Back', '', function () { dishList(0); }), rm])]);
+  }
+  var recipeCache = null;
+  function loadRecipes() {
+    if (recipeCache && Date.now() - recipeCache.at < 5 * 60 * 1000) return Promise.resolve(recipeCache.j);
+    return api({ action: 'recipes' }).then(function (j) { recipeCache = { at: Date.now(), j: j }; return j; });
+  }
+
+  // ---------- Recipe viewer (cooking view): PDF pages drawn with pdf.js, big page buttons, nothing scrolls ----------
+  var PDFJS = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/legacy/build/';
+  function pdfjs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return new Promise(function (ok, bad) {
+      var sc = document.createElement('script'); sc.src = PDFJS + 'pdf.min.js';
+      sc.onload = function () { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js'; ok(window.pdfjsLib); };
+      sc.onerror = function () { bad(new Error('could not load the PDF reader')); };
+      document.head.appendChild(sc);
+    });
+  }
+  function openRecipe(id, title) {
+    var box = $('cook'); box.innerHTML = ''; box.classList.add('on');
+    var st = { doc: null, page: 1 }, zoomed = false;
+    var head = el('div', { cls: 'cookhead' }), stage = el('div', { cls: 'cookstage' }), foot = el('div', { cls: 'cookfoot' });
+    var msg = el('div', { cls: 'cookmsg', text: 'Opening ' + title + '...' });
+    var prev = button('\u2039 Back a page', 'act big', function () { show(st.page - 1); }), next = button('Next page \u203A', 'act big primary', function () { show(st.page + 1); });
+    var pg = el('span', { cls: 'pg' });
+    var zb = button('Zoom in', 'act', function () { zoomed = !zoomed; zb.textContent = zoomed ? 'Whole page' : 'Zoom in'; show(st.page); });
+    head.appendChild(el('h1', { text: title })); head.appendChild(el('span', { cls: 'spacer' })); head.appendChild(zb); head.appendChild(button('Close', 'act primary', closeRecipe));
+    foot.appendChild(prev); foot.appendChild(pg); foot.appendChild(next);
+    stage.appendChild(msg); box.appendChild(head); box.appendChild(stage); box.appendChild(foot);
+    prev.disabled = next.disabled = zb.disabled = true;
+    function show(n) {
+      if (!st.doc) return;
+      n = Math.min(Math.max(1, n), st.doc.numPages); st.page = n;
+      pg.textContent = 'Page ' + n + ' of ' + st.doc.numPages;
+      prev.disabled = n <= 1; next.disabled = n >= st.doc.numPages; zb.disabled = false;
+      st.doc.getPage(n).then(function (page) {
+        var v1 = page.getViewport({ scale: 1 }), W = stage.clientWidth, H = stage.clientHeight;
+        // Whole page fits the screen. Zoom in fits the width; tap the page to see its lower part.
+        var scale = zoomed ? W / v1.width : Math.min(W / v1.width, H / v1.height), dpr = window.devicePixelRatio || 1;
+        var vp = page.getViewport({ scale: scale * dpr }), cv = document.createElement('canvas');
+        cv.width = Math.floor(vp.width); cv.height = Math.floor(vp.height); cv.style.width = (vp.width / dpr) + 'px'; cv.style.height = (vp.height / dpr) + 'px';
+        return page.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise.then(function () {
+          stage.innerHTML = ''; var wrap = el('div', { cls: 'cookpage' }); wrap.appendChild(cv); stage.appendChild(wrap);
+          var extra = vp.height / dpr - H;
+          if (zoomed && extra > 0) {
+            var low = false;
+            wrap.appendChild(el('div', { cls: 'cookhint', text: 'Tap the page to see the rest' }));
+            wrap.onclick = function () { low = !low; cv.style.transform = low ? 'translateY(' + (-extra) + 'px)' : ''; };
+          }
+        });
+      }).catch(function (e) { stage.innerHTML = ''; stage.appendChild(el('div', { cls: 'cookmsg', text: 'Could not draw the page: ' + e.message })); });
+    }
+    st.resize = function () { if (st.doc) show(st.page); };
+    window.addEventListener('resize', st.resize); box._off = function () { window.removeEventListener('resize', st.resize); };
+    Promise.all([pdfjs(), api({ action: 'recipe', id: id })]).then(function (r) {
+      var raw = atob(r[1].pdf), bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+      return r[0].getDocument({ data: bytes }).promise;
+    }).then(function (doc) { st.doc = doc; show(1); })
+      .catch(function (e) { msg.textContent = 'Could not open the recipe: ' + e.message; });
+  }
+  function closeRecipe() { var b = $('cook'); if (b._off) b._off(); b.classList.remove('on'); b.innerHTML = ''; }
+
   function leftoverForm() {
     var name = el('input', { type: 'text', placeholder: 'e.g. Chili' });
     var made = el('select');
