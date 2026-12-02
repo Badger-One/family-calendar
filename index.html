@@ -336,7 +336,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 9;
+  var PAGE_VERSION = 10;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1051,9 +1051,15 @@
   // Drag: press on a card and move more than a few pixels; a copy follows the finger and the column under it lights up.
   var drag = null, dragJustEnded = false;
   // o.sel: what can be dropped on; o.skip(target): true where dropping changes nothing; o.drop(target) does the move.
-  function startDrag(e, cardEl, o) { drag = { x: e.clientX, y: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId }; }
+  // A drag that never got its finger-lift (seen on the iPad 2026-12-02) is cleared before a new one starts, so no copy is left floating.
+  function clearDrag() {
+    if (drag) { if (drag.over) drag.over.classList.remove('drop'); if (drag.card) drag.card.style.opacity = ''; drag = null; }
+    [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
+  }
+  function startDrag(e, cardEl, o) { clearDrag(); drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId }; }
   document.addEventListener('pointermove', function (e) {
-    if (!drag || e.pointerId !== drag.id) return;
+    if (!drag) return; // any pointer: only one person drags at a time
+    drag.lx = e.clientX; drag.ly = e.clientY;
     if (!drag.ghost) {
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 12) return;
       var r = drag.card.getBoundingClientRect();
@@ -1069,11 +1075,14 @@
     if (col) col.classList.add('drop');
     drag.over = col;
   }, { passive: false });
+  // Ends on any finger-lift (only one person drags at a time), not just the one that started it.
   function endDrag(e) {
-    if (!drag || (e && e.pointerId !== drag.id)) return;
+    if (!drag) return;
     var d = drag; drag = null;
     if (!d.ghost) return;
-    d.ghost.parentNode.removeChild(d.ghost); d.card.style.opacity = '';
+    if (d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
+    [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
+    d.card.style.opacity = '';
     dragJustEnded = true; setTimeout(function () { dragJustEnded = false; }, 400);
     if (!d.over || e.type === 'pointercancel') { if (d.over) d.over.classList.remove('drop'); return; }
     d.over.classList.remove('drop');
@@ -1088,6 +1097,9 @@
   }
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
+  // Backup for Safari: when the last finger lifts and no pointerup came, finish the drag where the finger was.
+  document.addEventListener('touchend', function (e) { if (drag && e.touches.length === 0) setTimeout(function () { if (drag) endDrag({ type: 'pointerup' }); }, 50); });
+  document.addEventListener('touchcancel', function () { if (drag) endDrag({ type: 'pointercancel' }); });
 
   // ---------- Meals and leftovers ----------
   var SLOTS = ['breakfast', 'lunch', 'dinner', 'snack'];
