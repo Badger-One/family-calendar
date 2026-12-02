@@ -201,7 +201,10 @@
   .thead { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
   .thead .n { font-size:26px; font-weight:600; }
   .thead .c { font-size:18px; color:var(--dim); }
-  .tlist { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; gap:8px; }
+  .tlist { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
+  .tlist .task { touch-action:pan-y; } /* up/down swipe scrolls the column, a sideways move drags the chore */
+  .tcol.more .tlist { -webkit-mask-image:linear-gradient(to bottom, #000 88%, transparent); mask-image:linear-gradient(to bottom, #000 88%, transparent); }
+  .tcol.more.end .tlist { -webkit-mask-image:none; mask-image:none; }
   .task { display:flex; align-items:center; gap:10px; background:var(--panel2); border-radius:12px; padding:10px 12px; border-left:7px solid var(--s); touch-action:none; user-select:none; -webkit-user-select:none; flex:none; }
   .task .body2 { flex:1; min-width:0; }
   .task .name { font-size:24px; font-weight:600; }
@@ -336,7 +339,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 10;
+  var PAGE_VERSION = 11;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1010,7 +1013,7 @@
     var seg = el('div', { cls: 'seg' }, [button('Due now (' + due.length + ')', S.choreMode === 'due' ? 'on' : '', function () { S.choreMode = 'due'; renderTasks(); }),
       button('Coming up (' + later.length + ')', S.choreMode === 'later' ? 'on' : '', function () { S.choreMode = 'later'; renderTasks(); })]);
     tools.appendChild(seg);
-    tools.appendChild(el('span', { style: 'font-size:18px;color:var(--dim)', text: 'Drag a chore onto a person to give it to them.' }));
+    tools.appendChild(el('span', { style: 'font-size:18px;color:var(--dim)', text: 'Drag a chore sideways onto a person. Swipe up or down to scroll.' }));
     if (S.choreErr) tools.appendChild(el('span', { style: 'color:var(--amber);font-size:18px', text: '(offline: ' + S.choreErr + ')' }));
     tools.appendChild(el('span', { cls: 'spacer' }));
     tools.appendChild(button('+ Chore', 'act primary', function () { choreForm(null); }));
@@ -1024,12 +1027,13 @@
         el('div', { cls: 'c', text: mine.length + (S.choreMode === 'later' ? ' coming up' : ' due') + (p !== 'Anyone' && wk[p] !== undefined ? ' · ' + wk[p] + ' done this week' : '') })])]));
       col.appendChild(tl);
       grid.appendChild(col);
-      fitCell(tl, mine.length, function (shown) {
-        tl.innerHTML = '';
-        if (!mine.length) tl.appendChild(el('div', { cls: 'empty', text: S.choreMode === 'later' ? 'Nothing coming up' : 'All caught up' }));
-        mine.slice(0, shown).forEach(function (x) { tl.appendChild(taskCard(x)); });
-        if (shown < mine.length) tl.appendChild(moreButton(mine.length - shown, 'act', function () { taskList(p, mine); }));
-      });
+      // Each column scrolls (Skylar's call 2026-12-02: cards past the bottom must still be draggable). A fade at the bottom shows there is more.
+      if (!mine.length) tl.appendChild(el('div', { cls: 'empty', text: S.choreMode === 'later' ? 'Nothing coming up' : 'All caught up' }));
+      mine.forEach(function (x) { tl.appendChild(taskCard(x)); });
+      function edge() { col.classList.toggle('more', tl.scrollHeight > tl.clientHeight + 1); col.classList.toggle('end', tl.scrollTop + tl.clientHeight >= tl.scrollHeight - 4); }
+      if (!S.tscroll) S.tscroll = {};
+      tl.scrollTop = S.tscroll[p + S.choreMode] || 0; // keep the spot after a drop or Done
+      tl.addEventListener('scroll', function () { S.tscroll[p + S.choreMode] = tl.scrollTop; edge(); }); edge();
     });
   }
   function taskCard(x, inModal) {
