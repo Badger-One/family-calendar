@@ -339,7 +339,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 15;
+  var PAGE_VERSION = 16;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1247,7 +1247,7 @@
     // Recipes from the "Family Recipes" folder as chips too (page version 14, Skylar asked 2026-12-02): tapping one
     // plans the meal under the recipe's name and links the recipe, so there is no trip through Dishes.
     var recId = '', recName = '', recipes = [], rsug = el('div', { cls: 'sug' }), rlab = el('label', { text: 'Or pick a recipe' });
-    rlab.style.display = 'none';
+    rlab.style.display = rsug.style.display = 'none'; // no empty gap while there is no recipe to offer (Skylar's photo 2026-12-02)
     function suggestRecipes() {
       rsug.innerHTML = '';
       var q = name.value.trim().toLowerCase();
@@ -1255,7 +1255,7 @@
       var linked = {}; dishes().forEach(function (d) { if (d.recipe) linked[d.recipe] = 1; }); // those already show as 📖 dishes above
       var free = recipes.filter(function (r) { return !linked[r.id]; });
       var list = free.filter(function (r) { return !q || r.name.toLowerCase().indexOf(q) >= 0 || r.id === recId; });
-      rlab.style.display = free.length ? '' : 'none';
+      rlab.style.display = rsug.style.display = free.length ? '' : 'none';
       list.slice(0, 8).forEach(function (r) {
         var b = el('button', { type: 'button', cls: 'chip2' + (r.id === recId ? ' on' : ''), text: '📖 ' + r.name });
         b.onclick = function () { name.value = r.name; recId = r.id; recName = r.name; suggest(); suggestRecipes(); };
