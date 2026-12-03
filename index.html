@@ -339,7 +339,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 14;
+  var PAGE_VERSION = 15;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -441,7 +441,8 @@
     rewards: '<path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/>',
     photos: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 16l5-5 4 4 3-3 5 5"/><circle cx="15.5" cy="9" r="1.6"/>',
     refresh: '<path d="M19 12a7 7 0 11-2.1-5M19 4v4h-4"/>',
-    settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>'
+    // A toothed gear (Feather's, MIT); the old rays looked like a sun (Skylar, 2026-12-02).
+    settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>'
   };
   function icon(name) {
     var s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -531,7 +532,18 @@
       save(LS.wx, S.wx); renderWeather(); renderView();
     }).catch(function () {});
   }
+  // Self-update (page version 15): the Home Screen app kept serving an old copy (Skylar's iPad still on version 11
+  // after versions 12 to 14 shipped). Ask GitHub for the page with no cache; if it is newer, open it under a new
+  // address (?v=N) so no cached copy can answer. The feed link and key are saved on the device, so nothing is lost.
+  function checkUpdate() {
+    if (!window.fetch) return;
+    fetch(location.pathname + '?check=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
+      var m = /PAGE_VERSION = (\d+);/.exec(t), n = m ? +m[1] : 0;
+      if (n > PAGE_VERSION && location.search !== '?v=' + n) location.replace(location.pathname + '?v=' + n + location.hash);
+    }).catch(function () {});
+  }
   function refreshAll() {
+    checkUpdate();
     if (!feed || !key) return;
     loadNear().then(function () {
       if (v2()) { loadChores(); loadMonth(); }
@@ -1766,7 +1778,7 @@
     if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'home' || S.homeDay || S.monthM !== new Date().getMonth() || $('overlay').classList.contains('on'))) {
       closeModal(); S.homeDay = null; { var n0 = new Date(); if (S.monthY !== n0.getFullYear() || S.monthM !== n0.getMonth()) { S.monthY = n0.getFullYear(); S.monthM = n0.getMonth(); S.month = null; loadMonth(); } } if (S.mealFrom) { S.mealFrom = null; S.meals = null; loadMeals(); } setTab('home');
     }
-    var n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0) location.reload(); // daily fresh start
+    var n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0) location.replace(location.pathname + '?r=' + Date.now() + location.hash); // daily fresh start, under a new address so no cached copy answers
   }, 60 * 1000);
 
   buildNav();
