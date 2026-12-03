@@ -341,7 +341,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 19;
+  var PAGE_VERSION = 20;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -376,7 +376,7 @@
     choreMode: 'due'                  // Tasks shows 'due' (overdue, today, never done) or 'later' (the rest)
   };
   if (S.near) S.lastOk = new Date(S.near.generated);
-  if (S.meals && S.meals.from !== dayKey(new Date())) S.meals = null;
+  if (S.meals && S.meals.from !== weekStart()) S.meals = null;
   var now0 = new Date(); S.monthY = now0.getFullYear(); S.monthM = now0.getMonth();
 
   // ---------- Small helpers ----------
@@ -510,7 +510,9 @@
       S.chores = j; S.choreErr = ''; save(LS.chores, j); renderView(); renderBadge();
     }).catch(function (e) { S.choreErr = e.message; renderView(); });
   }
-  function mealFrom() { return S.mealFrom || dayKey(new Date()); }
+  // Meals show a Sunday-to-Saturday week; this week by default
+  function weekStart() { var d = new Date(); return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay())); }
+  function mealFrom() { return S.mealFrom || weekStart(); }
   function loadMeals() {
     if (!hasMeals()) { renderView(); return; }
     var from = mealFrom();
@@ -521,7 +523,7 @@
     S.mealErr = '';
     if (j.from === mealFrom()) S.meals = j;
     else if (S.meals) S.meals.leftovers = j.leftovers;
-    if (j.from === dayKey(new Date())) save(LS.meals, j);
+    if (j.from === weekStart()) save(LS.meals, j);
     renderView();
   }
   // Weather comes through the script (it fetches Open-Meteo on Google's side).
@@ -835,7 +837,7 @@
     box.appendChild(meals.card);
     if (!hasMeals()) meals.body.appendChild(el('div', { cls: 'none', text: 'Needs the script update (feed version 5).' }));
     else {
-      var tk = dayKey(today), todays = (S.meals && S.meals.from === tk ? S.meals.meals : []);
+      var tk = dayKey(today), todays = (S.meals && S.meals.from === weekStart() ? S.meals.meals : []);
       SLOTS.forEach(function (sl) {
         var names = todays.filter(function (m) { return m.date === tk && m.slot === sl; }).map(function (m) { return m.name; });
         meals.body.appendChild(el('div', { cls: 'hrow' }, [el('span', { cls: 'k', text: SLOT_NAME[sl] }), el('span', { cls: 'v', style: names.length ? '' : 'color:var(--faint)', text: names.length ? names.join(', ') : 'Not planned' })]));
@@ -1189,7 +1191,7 @@
     if (drag) { renderLater = true; return; } // see renderView
     var tools = $('mealtools'), body = $('mealbody'), lb = $('leftbar'); tools.innerHTML = ''; body.innerHTML = ''; lb.innerHTML = '';
     if (!hasMeals()) { body.appendChild(el('div', { cls: 'notice', text: 'The meal planner starts working after the script update (feed version 5).' })); return; }
-    var from = parseDay(mealFrom()), isThis = mealFrom() === dayKey(new Date());
+    var from = parseDay(mealFrom()), isThis = mealFrom() === weekStart();
     function go(k) { S.mealFrom = k; S.meals = null; renderMeals(); loadMeals(); }
     tools.appendChild(el('h1', { text: 'Meals' }));
     tools.appendChild(button('‹', 'act', function () { go(dayKey(addDays(from, -7))); }));
@@ -1200,7 +1202,7 @@
     tools.appendChild(el('span', { cls: 'spacer' }));
     if (hasDishes()) tools.appendChild(button('Dishes', 'act', function () { dishList(0); }));
     tools.appendChild(button('+ Leftover', 'act', function () { leftoverForm(); }));
-    tools.appendChild(button('+ Meal', 'act primary', function () { mealForm(dayKey(from), 'dinner'); }));
+    tools.appendChild(button('+ Meal', 'act primary', function () { mealForm(isThis ? dayKey(new Date()) : dayKey(from), 'dinner'); }));
 
     // Leftovers strip along the bottom, oldest on the left
     var lf = leftovers();
