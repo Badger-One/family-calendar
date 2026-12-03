@@ -202,7 +202,7 @@
   .thead .n { font-size:26px; font-weight:600; }
   .thead .c { font-size:18px; color:var(--dim); }
   .tlist { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
-  .tlist .task { touch-action:pan-y; } /* up/down swipe scrolls the column, a sideways move drags the chore */
+  .tlist .task { touch-action:none; } /* the page scrolls the column itself on an up/down swipe (Safari's own pan-y scroll kept stalling); a sideways move drags the chore */
   .tcol.more .tlist { -webkit-mask-image:linear-gradient(to bottom, #000 88%, transparent); mask-image:linear-gradient(to bottom, #000 88%, transparent); }
   .tcol.more.end .tlist { -webkit-mask-image:none; mask-image:none; }
   .task { display:flex; align-items:center; gap:10px; background:var(--panel2); border-radius:12px; padding:10px 12px; border-left:7px solid var(--s); touch-action:none; user-select:none; -webkit-user-select:none; flex:none; }
@@ -339,7 +339,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 11;
+  var PAGE_VERSION = 12;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1040,11 +1040,11 @@
     var c = x.c, st = x.st;
     var meta = everyText(c) + (c.lastDone ? ' · Last done ' + fmtShort(new Date(c.lastDone)) + (c.lastDoneBy ? ' by ' + c.lastDoneBy : '') : ' · Never done');
     var doneB = el('button', { type: 'button', cls: 'done', text: 'Done' });
-    doneB.onclick = function (e) { e.stopPropagation(); askWho(c); };
+    doneB.onclick = function (e) { e.stopPropagation(); if (dragJustEnded) return; askWho(c); };
     var t = el('div', { cls: 'task' }, [el('div', { cls: 'body2' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'due', text: dueText(st, c) }), el('div', { cls: 'meta', text: meta })]), doneB]);
     t.style.setProperty('--s', stateColor(st));
     t.onclick = function () { if (dragJustEnded) return; if (inModal) closeModal(); choreForm(c); };
-    if (!inModal) t.onpointerdown = function (e) { if (e.target !== doneB) startDrag(e, t, { sel: '.tcol', skip: function (col) { return col.getAttribute('data-person') === owner(c); }, drop: function (col) { dropChore(c, col); } }); };
+    if (!inModal) t.onpointerdown = function (e) { startDrag(e, t, { noDrag: e.target === doneB, scroll: t.closest('.tlist'), sel: '.tcol', skip: function (col) { return col.getAttribute('data-person') === owner(c); }, drop: function (col) { dropChore(c, col); } }); };
     return t;
   }
   function taskList(p, items) {
@@ -1060,9 +1060,43 @@
     if (drag) { if (drag.over) drag.over.classList.remove('drop'); if (drag.card) drag.card.style.opacity = ''; drag = null; }
     [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
   }
-  function startDrag(e, cardEl, o) { clearDrag(); drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId }; }
+  function startDrag(e, cardEl, o) {
+    clearDrag(); stopFling();
+    drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId, scrolling: false, v: 0, t: Date.now() };
+  }
+  // Column scrolling done by the page (o.scroll = the list): an up/down swipe moves the list with the finger and keeps gliding after the lift.
+  var fling = null;
+  function stopFling() { if (fling) { cancelAnimationFrame(fling.raf); fling = null; } }
+  function startFling(box, v) { // v: pixels per ms, positive = content moves up
+    stopFling(); if (Math.abs(v) < 0.05) return;
+    var last = Date.now(), pos = box.scrollTop, max = box.scrollHeight - box.clientHeight; fling = { raf: 0 };
+    function step() {
+      var now = Date.now(), dt = Math.min(now - last, 40); last = now;
+      pos = Math.max(0, Math.min(max, pos + v * dt)); box.scrollTop = pos; v *= Math.pow(0.996, dt);
+      if (Math.abs(v) < 0.02 || pos <= 0 || pos >= max) { fling = null; return; }
+      fling.raf = requestAnimationFrame(step);
+    }
+    fling.raf = requestAnimationFrame(step);
+  }
   document.addEventListener('pointermove', function (e) {
     if (!drag) return; // any pointer: only one person drags at a time
+    if (drag.scrolling) {
+      e.preventDefault();
+      var now = Date.now(), dy = drag.ly - e.clientY, dt = Math.max(now - drag.t, 1);
+      drag.o.scroll.scrollTop += dy;
+      drag.v = 0.7 * (dy / dt) + 0.3 * drag.v; drag.t = now; drag.lx = e.clientX; drag.ly = e.clientY;
+      return;
+    }
+    if (!drag.ghost && drag.o.scroll) { // decide once: mostly up/down = scroll, mostly sideways = drag
+      var mx = Math.abs(e.clientX - drag.x), my = Math.abs(e.clientY - drag.y);
+      if (mx + my < 8) return;
+      if (my > mx) {
+        drag.scrolling = true; drag.t = Date.now();
+        drag.o.scroll.scrollTop += drag.ly - e.clientY; drag.lx = e.clientX; drag.ly = e.clientY;
+        e.preventDefault(); return;
+      }
+    }
+    if (drag.o.noDrag) return; // a swipe that started on Done only scrolls
     drag.lx = e.clientX; drag.ly = e.clientY;
     if (!drag.ghost) {
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 12) return;
@@ -1083,6 +1117,11 @@
   function endDrag(e) {
     if (!drag) return;
     var d = drag; drag = null;
+    if (d.scrolling) { // a swipe, not a tap: no chore form; glide on if the finger was still moving
+      dragJustEnded = true; setTimeout(function () { dragJustEnded = false; }, 400);
+      if (Date.now() - d.t < 80) startFling(d.o.scroll, d.v);
+      return;
+    }
     if (!d.ghost) return;
     if (d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
     [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
