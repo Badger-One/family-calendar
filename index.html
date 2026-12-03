@@ -201,7 +201,7 @@
   .thead { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
   .thead .n { font-size:26px; font-weight:600; }
   .thead .c { font-size:18px; color:var(--dim); }
-  .tlist { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
+  .tlist { flex:1; min-height:0; overflow-y:auto; touch-action:none; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
   .tlist .task { touch-action:none; } /* the page scrolls the column itself on an up/down swipe (Safari's own pan-y scroll kept stalling); a sideways move drags the chore */
   .tcol.more .tlist { -webkit-mask-image:linear-gradient(to bottom, #000 88%, transparent); mask-image:linear-gradient(to bottom, #000 88%, transparent); }
   .tcol.more.end .tlist { -webkit-mask-image:none; mask-image:none; }
@@ -339,7 +339,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 12;
+  var PAGE_VERSION = 13;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1034,6 +1034,8 @@
       if (!S.tscroll) S.tscroll = {};
       tl.scrollTop = S.tscroll[p + S.choreMode] || 0; // keep the spot after a drop or Done
       tl.addEventListener('scroll', function () { S.tscroll[p + S.choreMode] = tl.scrollTop; edge(); }); edge();
+      // A swipe in the gaps between cards scrolls the same way as one on a card (page version 13).
+      tl.onpointerdown = function (e) { if (!e.target.closest('.task')) startDrag(e, tl, { noDrag: true, scroll: tl, sel: '.tcol', skip: function () { return true; }, drop: function () {} }); };
     });
   }
   function taskCard(x, inModal) {
@@ -1138,6 +1140,9 @@
       S.chores = j; save(LS.chores, j); renderView(); toast(d.c.name + ' → ' + (to === 'Anyone' ? 'Unassigned' : to));
     }).catch(function (err) { d.c.assignee = from; renderView(); toast('Could not move it: ' + err.message); });
   }
+  // Safari 16 can still start its own scroll inside a scrolling column despite touch-action:none; cancelling the touch move stops it,
+  // so only the page's own scroll runs (page version 13, after Skylar saw swipes still stall on the iPad).
+  document.addEventListener('touchmove', function (e) { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
   // Backup for Safari: when the last finger lifts and no pointerup came, finish the drag where the finger was.
