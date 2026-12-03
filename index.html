@@ -288,8 +288,10 @@
   #toast button { font-size:22px; background:none; border:0; color:#ffb4c0; font-weight:700; }
 
   /* Night: 10 PM to 6 AM the screen goes black with a dim clock; a tap wakes it for a few minutes. */
-  #night { position:fixed; inset:0; background:#000; z-index:50; display:none; align-items:center; justify-content:center; cursor:pointer; }
+  #night { position:fixed; top:-80px; bottom:-80px; left:-80px; right:-80px; background:#000; z-index:50; display:none; align-items:center; justify-content:center; cursor:pointer; }
   #night.on { display:flex; }
+  /* iPadOS 16 home screen apps can leave a strip below the fixed layer (status bar height); paint the page itself black too. */
+  html.night, html.night body { background:#000; }
   #night-clock { font-size:160px; font-weight:500; color:#3a3a3a; letter-spacing:-3px; font-variant-numeric:tabular-nums; }
 
   #setup { display:none; max-width:700px; margin:40px auto; font-size:22px; }
@@ -339,7 +341,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 17;
+  var PAGE_VERSION = 18;
   var REFRESH_MS = 15 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
@@ -1780,7 +1782,7 @@
     var box = $('night');
     if (dim) $('night-clock').textContent = fmtTime(now).replace(/ (AM|PM)$/, '');
     if (box.classList.contains('on') !== dim) {
-      box.classList.toggle('on', dim);
+      box.classList.toggle('on', dim); document.documentElement.classList.toggle('night', dim);
       if (dim) { closeModal(); $('toast').classList.remove('on'); S.tab = 'home'; save(LS.tab, 'home'); renderTabs(); }
       else renderView();
     }
@@ -1789,7 +1791,7 @@
   ['touchstart', 'touchend', 'mousedown', 'click', 'pointerdown', 'pointerup'].forEach(function (ev) {
     $('night').addEventListener(ev, function (e) {
       e.preventDefault(); e.stopPropagation();
-      if (ev === 'click' || ev === 'touchend') { wokeAt = lastTouch = Date.now(); $('night').classList.remove('on'); renderView(); }
+      if (ev === 'click' || ev === 'touchend') { wokeAt = lastTouch = Date.now(); $('night').classList.remove('on'); document.documentElement.classList.remove('night'); renderView(); }
     });
   });
 
