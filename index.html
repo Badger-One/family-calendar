@@ -341,7 +341,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 21;
+  var PAGE_VERSION = 22;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -1498,20 +1498,29 @@
   }
   function closeRecipe() { var b = $('cook'); if (b._off) b._off(); b.classList.remove('on'); b.innerHTML = ''; }
 
-  function leftoverForm() {
-    var name = el('input', { type: 'text', placeholder: 'e.g. Chili' });
+  // l given: edit that leftover (page version 22, Skylar asked 2026-12-03); otherwise add a new one.
+  function leftoverForm(l) {
+    var name = el('input', { type: 'text', placeholder: 'e.g. Chili', value: l ? l.name : '' });
     var made = el('select');
     [[0, 'Today'], [1, 'Yesterday'], [2, '2 days ago'], [3, '3 days ago'], [4, '4 days ago']].forEach(function (x) { made.appendChild(el('option', { value: dayKey(addDays(new Date(), -x[0])), text: x[1] })); });
-    var notes = el('input', { type: 'text', placeholder: 'Optional, like "blue container"' });
+    if (l && l.made && ![].some.call(made.options, function (o) { return o.value === l.made; })) made.appendChild(el('option', { value: l.made, text: fmtShort(parseDay(l.made)) }));
+    if (l && l.made) made.value = l.made;
+    var notes = el('input', { type: 'text', placeholder: 'Optional, like "blue container"', value: l ? l.notes || '' : '' });
     var err = el('div', { cls: 'err' });
-    var saveB = button('Add leftover', 'primary', function () {
+    var saveB = button(l ? 'Save' : 'Add leftover', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type what it is.'; return; }
+      if (l) {
+        var cur = (S.meals && S.meals.leftovers.filter(function (x) { return x.id === l.id; })[0]) || l;
+        cur.name = name.value.trim(); cur.made = made.value; cur.notes = notes.value; if (S.meals) sortLeftovers();
+        queue('meals', mealParams({ action: 'updateLeftover', id: l.id, name: cur.name, made: made.value, notes: notes.value }), cur.name);
+        closeModal(); renderView(); toast('Saved ' + cur.name); return;
+      }
       var nm = name.value.trim(), id = newId();
       if (S.meals) { S.meals.leftovers.push({ id: id, name: nm, made: made.value, addedBy: '', notes: notes.value }); sortLeftovers(); }
       queue('meals', mealParams({ action: 'addLeftover', name: nm, made: made.value, notes: notes.value, newId: id }), nm);
       closeModal(); renderView(); toast('Added ' + nm);
     });
-    openModal([el('h2', { text: 'Leftovers in the fridge' }), field('What', name), field('Made', made), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
+    openModal([el('h2', { text: l ? 'Edit leftover' : 'Leftovers in the fridge' }), field('What', name), field('Made', made), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
   }
   function leftoverMenu(l) {
@@ -1532,7 +1541,7 @@
     openModal([el('h2', { text: l.name }), el('div', { cls: 'detail', style: 'color:' + ageColor(l), text: ageText(l) + (a >= 4 ? '. Fridge leftovers keep about 3 to 4 days; check it before eating.' : '') }),
       l.made ? el('div', { cls: 'detail dim', text: 'Made ' + fmtLong(parseDay(l.made)) + (l.addedBy ? ' · added by ' + l.addedBy : '') }) : null,
       l.notes ? el('div', { cls: 'detail', text: l.notes }) : null, err,
-      btns([button('Ate it all', 'good', gone('eaten')), button('Tossed it', '', gone('tossed')), button('Close', '', closeModal)])]);
+      btns([button('Ate it all', 'good', gone('eaten')), button('Tossed it', '', gone('tossed')), button('Edit', '', function () { leftoverForm(l); }), button('Close', '', closeModal)])]);
   }
   function leftoverList() {
     var box = el('div');
