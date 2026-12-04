@@ -1304,6 +1304,19 @@
     var sl = el('select'); SLOTS.forEach(function (s) { var o = el('option', { value: s, text: SLOT_NAME[s] }); if (s === slot) o.selected = true; sl.appendChild(o); });
     var notes = el('input', { type: 'text', placeholder: 'Optional' });
     var err = el('div', { cls: 'err' });
+    // Leftovers in the fridge as tap-to-fill chips, oldest first (page version 22, Skylar asked 2026-12-03:
+    // planning a leftover for breakfast meant typing its name again).
+    var lsug = el('div', { cls: 'sug' }), llab = el('label', { text: 'Leftovers in the fridge' });
+    function suggestLeft() {
+      lsug.innerHTML = '';
+      var q = name.value.trim().toLowerCase(), all = leftovers(), list = all.filter(function (l) { return !q || l.name.toLowerCase().indexOf(q) >= 0; });
+      llab.style.display = lsug.style.display = list.length ? '' : 'none';
+      list.slice(0, 6).forEach(function (l) {
+        var b = el('button', { type: 'button', cls: 'chip2' + (l.name.toLowerCase() === q ? ' on' : ''), text: l.name });
+        b.onclick = function () { name.value = l.name; suggest(); suggestLeft(); suggestRecipes(); };
+        lsug.appendChild(b);
+      });
+    }
     // Saved dishes as tap-to-fill chips, most planned first, narrowed as you type.
     var sug = el('div', { cls: 'sug' });
     function suggest() {
@@ -1311,7 +1324,7 @@
       var q = name.value.trim().toLowerCase(), list = dishes().filter(function (d) { return !q || d.name.toLowerCase().indexOf(q) >= 0; });
       list.slice(0, 8).forEach(function (d) {
         var b = el('button', { type: 'button', cls: 'chip2' + (d.name.toLowerCase() === q ? ' on' : ''), text: (d.recipe ? '📖 ' : '') + d.name });
-        b.onclick = function () { name.value = d.name; suggest(); };
+        b.onclick = function () { name.value = d.name; suggest(); suggestLeft(); };
         sug.appendChild(b);
       });
       if (q && !list.length) sug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'New dish: it gets saved to the list.' }));
@@ -1335,7 +1348,7 @@
       });
       if (free.length && !list.length) rsug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'No recipe matches.' }));
     }
-    name.oninput = function () { suggest(); suggestRecipes(); }; suggest();
+    name.oninput = function () { suggest(); suggestLeft(); suggestRecipes(); }; suggest(); suggestLeft();
     if (hasDishes()) loadRecipes().then(function (j) { recipes = j.recipes || []; suggestRecipes(); }).catch(function () {});
     var saveB = button('Add meal', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type what the meal is.'; return; }
@@ -1349,7 +1362,7 @@
       if (rid && (!dish || dish.recipe !== rid)) { if (dish) dish.recipe = rid; queue('meals', mealParams({ action: 'updateDish', id: dishId, recipe: rid }), nm); }
       closeModal(); renderView(); toast('Added ' + nm);
     });
-    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), sug, rlab, rsug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
+    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), llab, lsug, sug, rlab, rsug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
   }
   function mealMenu(m) {
