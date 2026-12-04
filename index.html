@@ -341,10 +341,10 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 20;
+  var PAGE_VERSION = 21;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
-  var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme' };
+  var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
   var $ = function (id) { return document.getElementById(id); };
   function load(k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } }
   function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -475,8 +475,53 @@
     });
     return fetch(feed + (feed.indexOf('?') < 0 ? '?' : '&') + q.join('&'), { cache: 'no-store' })
       .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (j) { if (j.error) throw new Error(j.error); return j; });
+      .then(function (j) { if (j.error) { var e = new Error(j.error); e.server = !/lock/i.test(j.error); throw e; } return j; });
   }
+
+  // ---------- Saving: a change shows at once, then waits in a queue that saves one at a time ----------
+  // Page version 21 (Skylar, 2026-12-03: five chores in three seconds, then walk away). The queue is kept in
+  // localStorage, so a reload or the 3 AM restart does not lose it; a change the network dropped is retried
+  // (2 s, 4 s, ... up to 1 minute), and the op id stops a retried change from being saved twice (feed version 7).
+  var Q = load(LS.queue, []), qBusy = false, qWait = 0, qTimer = null;
+  function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function pending(kind) { return Q.some(function (x) { return !kind || x.kind === kind; }); }
+  function dropId(list, id) { for (var i = (list || []).length - 1; i >= 0; i--) if (list[i].id === id) list.splice(i, 1); }
+  function queue(kind, params, label) {
+    params.op = newId();
+    Q.push({ kind: kind, p: params, label: label || '' }); save(LS.queue, Q);
+    if (kind === 'chores' && S.chores) save(LS.chores, S.chores);
+    if (kind === 'meals' && S.meals && S.meals.from === weekStart()) save(LS.meals, S.meals);
+    renderStatus(); pump();
+  }
+  function pump() {
+    if (qBusy || !Q.length || !feed || !key) return;
+    clearTimeout(qTimer); qBusy = true;
+    var it = Q[0];
+    api(it.p).then(function (j) {
+      Q.shift(); save(LS.queue, Q); qBusy = false;
+      if (qWait) { qWait = 0; S.err = ''; }
+      if (!pending(it.kind)) settle(it.kind, j);
+      renderStatus(); pump();
+    }, function (e) {
+      qBusy = false;
+      if (e.server) { // the feed refused it: drop it and reload, so the screen shows what was really saved
+        Q.shift(); save(LS.queue, Q);
+        toast('Could not save ' + (it.label ? '"' + it.label + '"' : 'a change') + ': ' + e.message);
+        if (!pending(it.kind)) settle(it.kind, null);
+        renderStatus(); pump(); return;
+      }
+      qWait = Math.min(60000, qWait ? qWait * 2 : 2000);
+      S.err = e.message || 'no connection'; renderStatus();
+      qTimer = setTimeout(pump, qWait);
+    });
+  }
+  // The last queued change of a kind is saved: show the feed's copy (or reload it).
+  function settle(kind, j) {
+    if (kind === 'chores') { if (j && j.chores) { S.chores = j; save(LS.chores, j); renderView(); renderBadge(); } else loadChores(); }
+    else if (kind === 'meals') { if (j && j.meals && j.from === mealFrom()) gotMeals(j); else loadMeals(); }
+    else loadNear();
+  }
+  window.addEventListener('online', function () { clearTimeout(qTimer); pump(); });
 
   function loadNear() {
     return api({ days: 8 }).then(function (j) {
@@ -507,6 +552,7 @@
   function loadChores() {
     if (!v2()) { renderView(); return; }
     return api({ action: 'chores' }).then(function (j) {
+      if (pending('chores')) return; // the queue's own reply will bring them
       S.chores = j; S.choreErr = ''; save(LS.chores, j); renderView(); renderBadge();
     }).catch(function (e) { S.choreErr = e.message; renderView(); });
   }
@@ -516,7 +562,7 @@
   function loadMeals() {
     if (!hasMeals()) { renderView(); return; }
     var from = mealFrom();
-    return api({ action: 'meals', from: from, days: 7 }).then(function (j) { if (from !== mealFrom()) return; gotMeals(j); })
+    return api({ action: 'meals', from: from, days: 7 }).then(function (j) { if (from !== mealFrom() || (pending('meals') && S.meals)) return; gotMeals(j); })
       .catch(function (e) { S.mealErr = e.message; renderView(); });
   }
   function gotMeals(j) {
@@ -549,11 +595,13 @@
   function refreshAll() {
     checkUpdate();
     if (!feed || !key) return;
+    clearTimeout(qTimer); pump();
     loadNear().then(function () {
       if (v2()) { loadChores(); loadMonth(); }
       if (hasMeals()) loadMeals();
     });
   }
+  function choreById(id) { return S.chores ? S.chores.chores.filter(function (x) { return x.id === id; })[0] || null : null; }
 
   // ---------- Weather ----------
   var WX = { 0: ['☀️', 'Clear'], 1: ['🌤️', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Cloudy'],
@@ -709,8 +757,9 @@
     if (S.err) txt += ' (offline: ' + S.err + ')';
     if (S.near && S.near.missing && S.near.missing.length) txt += ' (not found: ' + S.near.missing.join(', ') + ')';
     if (S.near && !hasMeals()) txt += ' · Script update needed (feed version ' + feedVersion() + ')';
+    if (Q.length) txt += ' · ' + (qWait ? Q.length + (Q.length === 1 ? ' change waits' : ' changes wait') + ' to save, trying again' : 'Saving ' + Q.length + (Q.length === 1 ? ' change' : ' changes') + '...');
     s.textContent = txt;
-    s.className = (stale || S.err || (S.near && !hasMeals())) ? 'warn' : '';
+    s.className = (stale || S.err || qWait || (S.near && !hasMeals())) ? 'warn' : '';
   }
   function renderChips() {
     var box = $('chips'); box.innerHTML = '';
@@ -1169,11 +1218,10 @@
     d.o.drop(d.over);
   }
   function dropChore(c, col) {
-    var d = { c: c }, to = col.getAttribute('data-person'), from = c.assignee;
-    d.c.assignee = to; renderTasks(); renderView(); // show it moved right away; the feed confirms
-    api({ action: 'updateChore', id: d.c.id, assignee: to }).then(function (j) {
-      S.chores = j; save(LS.chores, j); renderView(); toast(d.c.name + ' → ' + (to === 'Anyone' ? 'Unassigned' : to));
-    }).catch(function (err) { d.c.assignee = from; renderView(); toast('Could not move it: ' + err.message); });
+    var to = col.getAttribute('data-person');
+    c.assignee = to; renderTasks(); renderView(); // shows right away; the queue saves it
+    queue('chores', { action: 'updateChore', id: c.id, assignee: to }, c.name);
+    toast(c.name + ' → ' + (to === 'Anyone' ? 'Unassigned' : to));
   }
   // Safari 16 can still start its own scroll inside a scrolling column despite touch-action:none; cancelling the touch move stops it,
   // so only the page's own scroll runs (page version 13, after Skylar saw swipes still stall on the iPad).
@@ -1291,15 +1339,15 @@
     if (hasDishes()) loadRecipes().then(function (j) { recipes = j.recipes || []; suggestRecipes(); }).catch(function () {});
     var saveB = button('Add meal', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type what the meal is.'; return; }
-      busy(saveB, true);
-      var nm = name.value.trim(), rid = recId;
-      api(mealParams({ action: 'addMeal', name: nm, date: date.value, slot: sl.value, notes: notes.value })).then(function (j) {
-        // The feed saves every new meal name as a dish; link the picked recipe to that dish.
-        var k = nm.toLowerCase(), d = rid && (j.dishes || []).filter(function (x) { return String(x.name).trim().toLowerCase() === k; })[0];
-        if (d && d.recipe !== rid) return api(mealParams({ action: 'updateDish', id: d.id, recipe: rid }));
-        return j;
-      }).then(function (j) { closeModal(); gotMeals(j); toast('Added ' + nm); })
-        .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
+      var nm = name.value.trim(), rid = recId, id = newId(), dish = dishFor(nm), dishId = dish ? dish.id : newId();
+      if (S.meals) {
+        S.meals.meals.push({ id: id, date: date.value, slot: sl.value, name: nm, notes: notes.value });
+        // The feed saves every new meal name as a dish (with the id sent here).
+        if (!dish && S.meals.dishes) { dish = { id: dishId, name: nm, recipe: '', notes: '', uses: 0 }; S.meals.dishes.push(dish); }
+      }
+      queue('meals', mealParams({ action: 'addMeal', name: nm, date: date.value, slot: sl.value, notes: notes.value, newId: id, dishId: dishId }), nm);
+      if (rid && (!dish || dish.recipe !== rid)) { if (dish) dish.recipe = rid; queue('meals', mealParams({ action: 'updateDish', id: dishId, recipe: rid }), nm); }
+      closeModal(); renderView(); toast('Added ' + nm);
     });
     openModal([el('h2', { text: 'Plan a meal' }), field('What', name), sug, rlab, rsug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
@@ -1307,9 +1355,9 @@
   function mealMenu(m) {
     var err = el('div', { cls: 'err' });
     var rm = button('Remove', 'danger', function () {
-      busy(rm, true);
-      api(mealParams({ action: 'removeMeal', id: m.id })).then(function (j) { closeModal(); gotMeals(j); toast('Removed ' + m.name); })
-        .catch(function (e) { busy(rm, false); err.textContent = e.message; });
+      if (S.meals) dropId(S.meals.meals, m.id);
+      queue('meals', mealParams({ action: 'removeMeal', id: m.id }), m.name);
+      closeModal(); renderView(); toast('Removed ' + m.name);
     });
     var dish = dishFor(m.name), hasRec = !!(dish && dish.recipe);
     openModal([el('h2', { text: m.name }), el('div', { cls: 'detail dim', text: SLOT_NAME[m.slot] + ', ' + fmtLong(parseDay(m.date)) }), m.notes ? el('div', { cls: 'detail', text: m.notes }) : null,
@@ -1317,13 +1365,13 @@
         button('Close', hasRec ? '' : 'primary', closeModal), dish ? button('Edit dish', '', function () { dishForm(dish); }) : null, button('+ Another ' + SLOT_NAME[m.slot].toLowerCase(), '', function () { mealForm(m.date, m.slot); }), rm])]);
   }
   function dishes() { return (S.meals && S.meals.dishes) || []; }
+  function sortLeftovers() { S.meals.leftovers.sort(function (a, b) { return String(a.made).localeCompare(String(b.made)) || a.name.localeCompare(b.name); }); }
   function dishFor(name) { var k = String(name).trim().toLowerCase(); return dishes().filter(function (d) { return d.name.trim().toLowerCase() === k; })[0] || null; }
   function dropMeal(m, cell) {
     var date = cell.getAttribute('data-date'), slot = cell.getAttribute('data-slot'), old = { date: m.date, slot: m.slot };
-    m.date = date; m.slot = slot; renderMeals(); // show it moved right away; the feed confirms
-    api(mealParams({ action: 'moveMeal', id: m.id, date: date, slot: slot })).then(function (j) {
-      gotMeals(j); toast(m.name + ' \u2192 ' + SLOT_NAME[slot].toLowerCase() + ', ' + fmtShort(parseDay(date)));
-    }).catch(function (e) { m.date = old.date; m.slot = old.slot; renderMeals(); toast('Could not move it: ' + e.message); });
+    m.date = date; m.slot = slot; renderMeals(); // shows right away; the queue saves it
+    queue('meals', mealParams({ action: 'moveMeal', id: m.id, date: date, slot: slot }), m.name);
+    toast(m.name + ' \u2192 ' + SLOT_NAME[slot].toLowerCase() + ', ' + fmtShort(parseDay(date)));
   }
   // The saved dish list, 8 to a page so the box never scrolls.
   function dishList(page) {
@@ -1360,16 +1408,28 @@
     var err = el('div', { cls: 'err' });
     var saveB = button(d ? 'Save' : 'Add dish', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type the dish name.'; return; }
-      busy(saveB, true);
-      var p = d ? { action: 'updateDish', id: d.id, name: name.value.trim(), notes: notes.value, recipe: rec.value } : { action: 'addDish', name: name.value.trim(), notes: notes.value, recipe: rec.value };
-      api(mealParams(p)).then(function (j) { gotMeals(j); toast((d ? 'Saved ' : 'Added ') + name.value.trim()); dishList(0); })
-        .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
+      var nm = name.value.trim(), same = dishFor(nm);
+      if (same && same !== d) { err.textContent = nm + ' is already on the list.'; return; }
+      var p;
+      if (d) {
+        // Renaming also renames the meals planned under the old name (the feed does the same).
+        var oldK = d.name.trim().toLowerCase();
+        if (S.meals && nm.toLowerCase() !== oldK) S.meals.meals.forEach(function (m) { if (m.name.trim().toLowerCase() === oldK) m.name = nm; });
+        d.name = nm; d.notes = notes.value; d.recipe = rec.value;
+        p = { action: 'updateDish', id: d.id, name: nm, notes: notes.value, recipe: rec.value };
+      } else {
+        var id = newId();
+        if (S.meals && S.meals.dishes) S.meals.dishes.push({ id: id, name: nm, recipe: rec.value, notes: notes.value, uses: 0 });
+        p = { action: 'addDish', name: nm, notes: notes.value, recipe: rec.value, newId: id };
+      }
+      queue('meals', mealParams(p), nm);
+      renderView(); toast((d ? 'Saved ' : 'Added ') + nm); dishList(0);
     });
     var armed = false, rm = d ? button('Remove', 'danger', function () {
       if (!armed) { armed = true; rm.textContent = 'Tap again to remove'; return; }
-      busy(rm, true);
-      api(mealParams({ action: 'archiveDish', id: d.id })).then(function (j) { gotMeals(j); toast('Removed ' + d.name + ' from the list'); dishList(0); })
-        .catch(function (e) { busy(rm, false); err.textContent = e.message; });
+      if (S.meals) dropId(S.meals.dishes, d.id);
+      queue('meals', mealParams({ action: 'archiveDish', id: d.id }), d.name);
+      renderView(); toast('Removed ' + d.name + ' from the list'); dishList(0);
     }) : null;
     openModal([el('h2', { text: d ? 'Edit dish' : 'New dish' }), field('Name', name),
       el('div', { cls: 'row' }, [field('Recipe', rec), d && d.recipe ? el('div', { style: 'align-self:end' }, [button('\uD83D\uDCD6 Open', '', function () { closeModal(); openRecipe(d.recipe, d.name); })]) : null]), recNote,
@@ -1446,9 +1506,10 @@
     var err = el('div', { cls: 'err' });
     var saveB = button('Add leftover', 'primary', function () {
       if (!name.value.trim()) { err.textContent = 'Type what it is.'; return; }
-      busy(saveB, true);
-      api(mealParams({ action: 'addLeftover', name: name.value.trim(), made: made.value, notes: notes.value })).then(function (j) { closeModal(); gotMeals(j); toast('Added ' + name.value.trim()); })
-        .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
+      var nm = name.value.trim(), id = newId();
+      if (S.meals) { S.meals.leftovers.push({ id: id, name: nm, made: made.value, addedBy: '', notes: notes.value }); sortLeftovers(); }
+      queue('meals', mealParams({ action: 'addLeftover', name: nm, made: made.value, notes: notes.value, newId: id }), nm);
+      closeModal(); renderView(); toast('Added ' + nm);
     });
     openModal([el('h2', { text: 'Leftovers in the fridge' }), field('What', name), field('Made', made), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
@@ -1457,12 +1518,14 @@
     var err = el('div', { cls: 'err' });
     function gone(how) {
       return function () {
-        api(mealParams({ action: 'leftoverGone', id: l.id, how: how })).then(function (j) {
-          closeModal(); gotMeals(j);
-          toast(l.name + (how === 'eaten' ? ' finished' : ' tossed'), 'Undo', function () {
-            api(mealParams({ action: 'undoLeftover', id: l.id })).then(function (j2) { gotMeals(j2); toast('Undone'); }).catch(function (e) { toast('Undo failed: ' + e.message); });
-          });
-        }).catch(function (e) { err.textContent = e.message; });
+        if (S.meals) dropId(S.meals.leftovers, l.id);
+        queue('meals', mealParams({ action: 'leftoverGone', id: l.id, how: how }), l.name);
+        closeModal(); renderView();
+        toast(l.name + (how === 'eaten' ? ' finished' : ' tossed'), 'Undo', function () {
+          if (S.meals && !S.meals.leftovers.some(function (x) { return x.id === l.id; })) { S.meals.leftovers.push(l); sortLeftovers(); }
+          queue('meals', mealParams({ action: 'undoLeftover', id: l.id }), l.name);
+          renderView(); toast('Undone');
+        });
       };
     }
     var a = ageDays(l);
@@ -1674,18 +1737,35 @@
         p.time = time.value; p.start = often.value === '1' ? (c.start || today) : (start.value || today);
         if (!editing) p.lastDone = 'never';
       }
-      busy(saveB, true); err.textContent = '';
-      api(p).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast(editing ? 'Saved' : 'Added "' + p.name + '"'); renderView(); renderBadge(); })
-        .catch(function (e) { busy(saveB, false); err.textContent = e.message; });
+      // Show it right away, the way the feed will save it; the queue saves it.
+      var now = new Date().toISOString(), loc = { name: p.name, assignee: p.assignee, notes: p.notes };
+      if (p.every !== undefined) { loc.every = +p.every; loc.unit = p.unit || 'days'; }
+      if (p.schedule !== undefined) {
+        loc.schedule = p.schedule;
+        if (p.schedule === 'after') { loc.days = ''; loc.time = ''; loc.start = null; }
+        else { loc.days = String(p.days); loc.time = p.time || ''; loc.start = p.start; loc.unit = p.schedule === 'weekdays' ? 'weeks' : 'months'; }
+      }
+      if (p.lastDone !== undefined) loc.lastDone = p.lastDone === 'now' ? now : (p.lastDone === 'never' || !p.lastDone) ? null : (function () { var x = parseDay(p.lastDone); x.setHours(12); return x.toISOString(); })();
+      if (S.chores) {
+        if (editing) { var cur = choreById(c.id) || c; Object.keys(loc).forEach(function (k) { cur[k] = loc[k]; }); }
+        else {
+          p.newId = newId();
+          var n0 = { id: p.newId, every: 1, unit: 'days', lastDone: now, lastDoneBy: '', created: now, schedule: 'after', days: '', time: '', start: null, doneFor: null };
+          Object.keys(loc).forEach(function (k) { n0[k] = loc[k]; });
+          S.chores.chores.push(n0);
+        }
+      }
+      queue('chores', p, p.name);
+      closeModal(); toast(editing ? 'Saved' : 'Added "' + p.name + '"'); renderView(); renderBadge();
     });
     var row = [saveB, button('Cancel', '', closeModal)];
     if (editing) {
       var armed = false;
       var arch = button('Archive', 'danger', function () {
         if (!armed) { armed = true; arch.textContent = 'Tap again to archive'; return; }
-        busy(arch, true);
-        api({ action: 'archiveChore', id: c.id }).then(function (j) { S.chores = j; save(LS.chores, j); closeModal(); toast('Archived "' + c.name + '"'); renderView(); renderBadge(); })
-          .catch(function (e) { busy(arch, false); err.textContent = e.message; });
+        if (S.chores) dropId(S.chores.chores, c.id);
+        queue('chores', { action: 'archiveChore', id: c.id }, c.name);
+        closeModal(); toast('Archived "' + c.name + '"'); renderView(); renderBadge();
       });
       row.push(arch);
     }
@@ -1699,15 +1779,20 @@
     var err = el('div', { cls: 'err' });
     var row = el('div', { cls: 'who' }, people().map(function (p) {
       return button(p, '', function () {
-        Array.prototype.forEach.call(row.children, function (x) { busy(x, true); });
-        var forDay = doneForTarget(c);
-        api({ action: 'doneChore', id: c.id, by: p, doneFor: forDay }).then(function (j) {
-          S.chores = j; save(LS.chores, j); closeModal(); renderView(); renderBadge();
-          toast(c.name + ' done by ' + p + (forDay ? ' (for ' + fmtShort(parseDay(forDay)) + ')' : ''), 'Undo', function () {
-            api({ action: 'undoDone', id: c.id }).then(function (j2) { S.chores = j2; save(LS.chores, j2); renderView(); renderBadge(); toast('Undone'); })
-              .catch(function (e) { toast('Undo failed: ' + e.message); });
-          });
-        }).catch(function (e) { Array.prototype.forEach.call(row.children, function (x) { busy(x, false); }); err.textContent = e.message; });
+        var cur = choreById(c.id) || c, forDay = doneForTarget(cur), when = new Date().toISOString();
+        var prev = { lastDone: cur.lastDone, lastDoneBy: cur.lastDoneBy, doneFor: cur.doneFor };
+        cur.lastDone = when; cur.lastDoneBy = p; if (forDay) cur.doneFor = forDay;
+        if (S.chores) { S.chores.done = S.chores.done || []; S.chores.done.push({ when: when, by: p, id: c.id }); }
+        queue('chores', { action: 'doneChore', id: c.id, by: p, doneFor: forDay }, c.name);
+        closeModal(); renderView(); renderBadge();
+        toast(c.name + ' done by ' + p + (forDay ? ' (for ' + fmtShort(parseDay(forDay)) + ')' : ''), 'Undo', function () {
+          var u = choreById(c.id) || cur;
+          u.lastDone = prev.lastDone; u.lastDoneBy = prev.lastDoneBy; if (forDay) u.doneFor = prev.doneFor;
+          var dl = (S.chores && S.chores.done) || [];
+          for (var i = dl.length - 1; i >= 0; i--) if (dl[i].id === c.id) { dl.splice(i, 1); break; }
+          queue('chores', { action: 'undoDone', id: c.id }, c.name);
+          renderView(); renderBadge(); toast('Undone');
+        });
       });
     }));
     openModal([el('h2', { text: c.name }), el('div', { cls: 'detail dim', text: 'Who did it?' }), row, err, btns([button('Cancel', '', closeModal)])]);
