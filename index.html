@@ -151,6 +151,7 @@
   .weekgrid { display:grid; grid-template-columns:repeat(7, 1fr); gap:8px; height:100%; }
   .wcol { background:var(--panel); border-radius:12px; padding:8px; overflow:hidden; display:flex; flex-direction:column; gap:6px; min-width:0; box-shadow:var(--shadow); }
   .wcol.today { outline:2px solid var(--accent); }
+  .wcol.past { opacity:.6; }
   .wcol h3 { margin:0; font-size:22px; }
   .wcol .wx { font-size:17px; color:var(--dim); }
   .wev { font-size:17px; padding:5px 7px; border-radius:6px; background:var(--panel2); border-left:5px solid var(--c); overflow:hidden; }
@@ -341,7 +342,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 22;
+  var PAGE_VERSION = 23;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -597,7 +598,7 @@
     if (!feed || !key) return;
     clearTimeout(qTimer); pump();
     loadNear().then(function () {
-      if (v2()) { loadChores(); loadMonth(); }
+      if (v2()) { loadChores(); loadMonth(); if (S.calView === 'week') loadWeek(); else S.week = null; }
       if (hasMeals()) loadMeals();
     });
   }
@@ -915,7 +916,7 @@
   function renderCalendar() {
     var seg = $('calseg'); seg.innerHTML = '';
     [['agenda', 'Agenda'], ['week', 'Week'], ['month', 'Month']].forEach(function (v) {
-      seg.appendChild(button(v[1], S.calView === v[0] ? 'on' : '', function () { S.calView = v[0]; save(LS.cal, v[0]); renderCalendar(); if (v[0] === 'month' && !S.month) loadMonth(); }));
+      seg.appendChild(button(v[1], S.calView === v[0] ? 'on' : '', function () { S.calView = v[0]; save(LS.cal, v[0]); renderCalendar(); if (v[0] === 'month' && !S.month) loadMonth(); if (v[0] === 'week' && !S.week) loadWeek(); }));
     });
     $('addev').style.display = v2() ? '' : 'none';
     renderChips();
@@ -1002,20 +1003,47 @@
     return row;
   }
 
+  // Week: Sunday to Saturday (page version 23, Skylar asked 2026-12-05; before that the next 7 days from today).
+  // ‹ › move a week, "This week" jumps back. Today to a week ahead comes from S.near (freshest), other days from S.week.
+  function weekFrom() { return S.weekFrom || weekStart(); }
+  function loadWeek() {
+    if (!v2()) { renderView(); return; }
+    var wk = weekFrom();
+    return api({ from: wk, days: 7 }).then(function (j) {
+      if (weekFrom() !== wk) return; // moved to another week meanwhile
+      S.week = j; S.weekKey = wk;
+      if (S.tab === 'calendar' && S.calView === 'week') renderView();
+    }).catch(function (e) { S.err = e.message || 'no connection'; renderStatus(); });
+  }
   function renderWeek(box) {
     if (!S.near) return;
-    var grid = el('div', { cls: 'weekgrid' }); box.appendChild(grid);
-    var today = startOfDay(new Date()), cols = [];
+    var wrap = el('div', { cls: 'monthwrap' }); box.appendChild(wrap);
+    var today = startOfDay(new Date()), from = v2() ? parseDay(weekFrom()) : parseDay(weekStart()), isThis = dayKey(from) === weekStart();
+    function go(k) { S.weekFrom = k; S.week = null; renderView(); loadWeek(); }
+    var md = { month: 'short', day: 'numeric' };
+    wrap.appendChild(el('div', { cls: 'mhead' }, [el('h2', { text: from.toLocaleDateString('en-US', md) + ' to ' + addDays(from, 6).toLocaleDateString('en-US', md) }),
+      v2() ? button('‹', 'act', function () { go(dayKey(addDays(from, -7))); }) : null,
+      v2() ? button('›', 'act', function () { go(dayKey(addDays(from, 7))); }) : null,
+      isThis ? null : button('This week', 'act', function () { go(null); })]));
+    var grid = el('div', { cls: 'weekgrid', style: 'flex:1;min-height:0;height:auto' }); wrap.appendChild(grid);
+    var wkEv = (S.week && S.weekKey === dayKey(from)) ? S.week.events : null;
+    function dayEvents(d) {
+      if (d >= today && d < addDays(today, 8)) return eventsOn(S.near.events, d);
+      return wkEv ? eventsOn(wkEv, d) : null;
+    }
+    var cols = [];
     for (var i = 0; i < 7; i++) {
-      var col = el('div', { cls: 'wcol' + (i === 0 ? ' today' : '') });
-      grid.appendChild(col); cols.push({ col: col, day: addDays(today, i) });
+      var d0 = addDays(from, i), isToday = dayKey(d0) === dayKey(today);
+      var col = el('div', { cls: 'wcol' + (isToday ? ' today' : d0 < today ? ' past' : '') });
+      grid.appendChild(col); cols.push({ col: col, day: d0, isToday: isToday });
     }
     cols.forEach(function (x) {
-      var day = x.day, col = x.col, items = eventsOn(S.near.events, day), marks = x === cols[0] ? todayMarks(items) : {};
+      var day = x.day, col = x.col, got = dayEvents(day), items = got || [], marks = x.isToday ? todayMarks(items) : {};
       fitCell(col, items.length, function (shown) {
         col.innerHTML = '';
         col.appendChild(el('h3', { text: day.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' }) }));
         col.appendChild(el('div', { cls: 'wx', text: wxText(day) }));
+        if (!got) col.appendChild(el('div', { cls: 'wx', text: 'Loading...' }));
         pickShown(items, shown, marks).forEach(function (ev) {
           var b = el('div', { cls: 'wev' + (ev.allDay ? ' allday' : '') + (marks[ev.id] ? ' ' + marks[ev.id] : '') }, [ev.allDay ? null : el('span', { cls: 't', text: timeLabel(ev, day) }), ev.title]);
           b.style.setProperty('--c', colorOf(ev.cal));
@@ -1874,7 +1902,7 @@
     var dk = dayKey(now);
     if (dk !== S.lastDayKey) { // midnight: roll the days, recount chores, reload data
       var first = !S.lastDayKey; S.lastDayKey = dk;
-      if (!first) { S.mealFrom = null; S.meals = null; S.month = null; S.monthY = now.getFullYear(); S.monthM = now.getMonth(); refreshAll(); loadWeather(true); }
+      if (!first) { S.mealFrom = null; S.meals = null; S.weekFrom = null; S.week = null; S.month = null; S.monthY = now.getFullYear(); S.monthM = now.getMonth(); refreshAll(); loadWeather(true); }
       render();
     }
   }
@@ -1906,7 +1934,8 @@
 
   setInterval(function () {
     // Back to Home after 10 minutes without a touch, so the wall display shows today.
-    if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'home' || S.homeDay || S.monthM !== new Date().getMonth() || $('overlay').classList.contains('on'))) {
+    if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'home' || S.homeDay || S.weekFrom || S.monthM !== new Date().getMonth() || $('overlay').classList.contains('on'))) {
+      if (S.weekFrom) { S.weekFrom = null; S.week = null; }
       closeModal(); S.homeDay = null; { var n0 = new Date(); if (S.monthY !== n0.getFullYear() || S.monthM !== n0.getMonth()) { S.monthY = n0.getFullYear(); S.monthM = n0.getMonth(); S.month = null; loadMonth(); } } if (S.mealFrom) { S.mealFrom = null; S.meals = null; loadMeals(); } setTab('home');
     }
     var n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0) location.replace(location.pathname + '?r=' + Date.now() + location.hash); // daily fresh start, under a new address so no cached copy answers
