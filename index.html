@@ -147,6 +147,49 @@
   .duechores button { background:none; border:0; color:var(--amber); text-decoration:underline; padding:0; font-size:20px; }
   .duechores.later, .duechores.later button { color:var(--dim); }
 
+  /* Day view (page version 25, Skylar asked 2026-12-06): the next 7 days as cards with big type, scrolling up and down.
+     Weekday white and bold, date in blue, times in their calendar's color, addresses on a smaller grey line. */
+  :root, [data-theme=light] { --date:#2f5fae; --pillbg:#e4e4ea; --chorebg:#fff4de; --chorefg:#8a5200; }
+  [data-theme=dark] { --date:#8fb2ea; --pillbg:#333; --chorebg:rgba(240,181,74,.14); --chorefg:#ffd58a; }
+  .dvwrap { position:absolute; inset:0; }
+  .dvlist { position:absolute; inset:0; overflow-y:auto; -webkit-overflow-scrolling:touch; overscroll-behavior:contain; touch-action:pan-y;
+    display:flex; flex-direction:column; gap:12px; padding:0 6px 64px 0; }
+  .dvday { flex:none; background:var(--panel); border-radius:18px; box-shadow:var(--shadow); padding:16px 20px 18px; display:flex; flex-direction:column; gap:10px; }
+  .dvday.today { box-shadow:var(--shadow), inset 0 0 0 2px var(--line); }
+  [data-theme=dark] .dvday.today { background:#1f1f1f; box-shadow:inset 0 0 0 2px #3a3a3a; }
+  .dvday.slim { padding:12px 20px; background:transparent; box-shadow:inset 0 0 0 1px var(--line); }
+  .dvhead { display:flex; align-items:baseline; gap:14px; min-width:0; }
+  .dvdow { font-size:36px; font-weight:700; letter-spacing:-.3px; white-space:nowrap; }
+  .dvdate { font-size:30px; font-weight:500; color:var(--date); white-space:nowrap; }
+  .dvday.slim .dvdow { font-size:28px; color:var(--dim); }
+  .dvday.slim .dvdate { font-size:24px; }
+  .dvpill { align-self:center; font-size:16px; font-weight:800; letter-spacing:1px; padding:4px 10px; border-radius:8px; background:var(--pillbg); color:var(--fg); }
+  .dvday.today .dvpill { background:var(--accent); color:#fff; }
+  [data-theme=dark] .dvday.today .dvpill { color:#111; }
+  .dvnone { font-size:22px; color:var(--faint); margin-left:6px; white-space:nowrap; }
+  .dvwx { margin-left:auto; font-size:24px; color:var(--dim); white-space:nowrap; }
+  .dvev { display:grid; grid-template-columns:18px 148px minmax(0,1fr) auto; column-gap:16px; align-items:center; padding:14px 18px; border-radius:14px; background:var(--panel2); cursor:pointer; }
+  .dvev .dot { width:18px; height:18px; border-radius:50%; background:var(--c); }
+  .dvev .tm { font-size:32px; font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; color:var(--fg); color:color-mix(in srgb, var(--c) 72%, #000); }
+  [data-theme=dark] .dvev .tm { color:var(--c); }
+  .dvev .tm small { font-size:20px; font-weight:600; margin-left:4px; }
+  .dvev .tm.word { font-size:24px; }
+  .dvev .tt { font-size:30px; font-weight:600; line-height:1.15; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dvev .loc { font-size:20px; color:var(--dim); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .dvev .cd { font-size:24px; font-weight:700; white-space:nowrap; padding:8px 16px; border-radius:999px; background:var(--accent); color:#fff; }
+  [data-theme=dark] .dvev .cd { color:#111; }
+  .dvev.next { background:var(--accentbg); box-shadow:inset 0 0 0 2px var(--accent); }
+  .dvev.now .cd { background:var(--green); color:var(--ongreen); }
+  .dvev.past { opacity:.45; }
+  .dvchores { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:2px; }
+  .dvchores .lbl { font-size:20px; font-weight:700; color:var(--dim); margin-right:2px; }
+  .dvchores.due .lbl { color:var(--amber); }
+  .dvchores button { font-size:20px; padding:6px 14px; border-radius:999px; border:1px solid var(--line); background:var(--panel2); color:var(--fg); }
+  .dvchores.due button { border:2px solid var(--amber); background:var(--chorebg); color:var(--chorefg); font-weight:600; }
+  .dvend { text-align:center; font-size:18px; color:var(--faint); padding:8px 0; }
+  .dvfade { position:absolute; left:0; right:0; bottom:0; height:76px; background:linear-gradient(rgba(0,0,0,0), var(--bg)); pointer-events:none; display:flex; align-items:flex-end; justify-content:center; padding-bottom:8px; font-size:18px; color:var(--dim); }
+  .dvfade.off { display:none; }
+
   /* Week */
   .weekgrid { display:grid; grid-template-columns:repeat(7, 1fr); gap:8px; height:100%; }
   .wcol { background:var(--panel); border-radius:12px; padding:8px; overflow:hidden; display:flex; flex-direction:column; gap:6px; min-width:0; box-shadow:var(--shadow); }
@@ -342,7 +385,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 24;
+  var PAGE_VERSION = 25;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -915,7 +958,7 @@
   // ---------- Calendar (Agenda, Week, Month) ----------
   function renderCalendar() {
     var seg = $('calseg'); seg.innerHTML = '';
-    [['agenda', 'Agenda'], ['week', 'Week'], ['month', 'Month']].forEach(function (v) {
+    [['agenda', 'Day'], ['week', 'Week'], ['month', 'Month']].forEach(function (v) {
       seg.appendChild(button(v[1], S.calView === v[0] ? 'on' : '', function () { S.calView = v[0]; save(LS.cal, v[0]); renderCalendar(); if (v[0] === 'month' && !S.month) loadMonth(); if (v[0] === 'week' && !S.week) loadWeek(); }));
     });
     $('addev').style.display = v2() ? '' : 'none';
@@ -927,42 +970,53 @@
   }
   $('addev').onclick = function () { eventForm(null); };
 
+  // Day view (page version 25): today and the next 6 days, big enough to read across the kitchen. The list scrolls,
+  // so how many days fit depends on how busy they are. Chores that repeat every day (dishes, make bed) are left out
+  // here; the Tasks screen still has them. Scroll position survives the once-a-minute redraw.
   function renderAgenda(box) {
     if (!S.near) { box.appendChild(el('p', { cls: 'none', text: 'Loading calendars...' })); return; }
-    var today = startOfDay(new Date()), days = [], count = 8;
-    for (var i = 0; i < 8; i++) { var day = addDays(today, i), items = eventsOn(S.near.events, day); days.push({ day: day, items: items, shown: items.length }); }
-    function lines(d) { return d.shown + (d.shown < d.items.length ? 1 : 0); }
-    function draw() { box.innerHTML = ''; for (var i = 0; i < count; i++) box.appendChild(agendaDay(days[i], i)); }
-    draw();
-    if (!box.clientHeight) return;
-    // Too tall: trim the busiest day (later days first, today last) to "+N more"; if every day is down to one line, drop the last day.
-    for (var g = 0; g < 300 && box.scrollHeight > box.clientHeight + 1; g++) {
-      var best = -1, most = 1;
-      for (var j = count - 1; j >= 1; j--) { if (lines(days[j]) > most) { best = j; most = lines(days[j]); } }
-      if (best < 0 && lines(days[0]) > 1) best = 0;
-      if (best >= 0) { var d = days[best]; d.shown = d.shown === d.items.length ? Math.max(0, d.items.length - 2) : d.shown - 1; }
-      else if (count > 1) count--;
-      else break;
-      draw();
-    }
+    var today = startOfDay(new Date()), wrap = el('div', { cls: 'dvwrap' }), list = el('div', { cls: 'dvlist' }), fade = el('div', { cls: 'dvfade', text: 'Swipe up for more days' });
+    for (var i = 0; i < 7; i++) list.appendChild(dayCard(addDays(today, i), i));
+    list.appendChild(el('div', { cls: 'dvend', text: 'End of the next 7 days. Week and Month show further out.' }));
+    wrap.appendChild(list); wrap.appendChild(fade); box.appendChild(wrap);
+    function more() { fade.classList.toggle('off', list.scrollTop + list.clientHeight >= list.scrollHeight - 80); }
+    list.onscroll = function () { S.dvScroll = list.scrollTop; more(); };
+    list.scrollTop = S.dvScroll || 0; more();
   }
-  function agendaDay(d, i) {
-    var day = d.day;
-    var sec = el('section', { cls: 'day' + (i === 0 ? ' today' : '') }, [
-      el('div', { cls: 'dayhead' }, [el('span', { cls: 'dayname', text: day.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) }),
-        d.items.length ? null : el('span', { cls: 'none', text: 'Nothing scheduled' }),
-        el('span', { cls: 'daywx', text: wxText(day) })])
+  function dailyChore(c) {
+    var k = sched(c);
+    if (k === 'after') return (c.every || 1) === 1 && (c.unit || 'days') === 'days';
+    return k === 'weekdays' && (c.every || 1) === 1 && choreDays(c).length === 7;
+  }
+  function dayCard(day, i) {
+    var items = eventsOn(S.near.events, day), ch = choresOn(day, i).filter(function (x) { return !dailyChore(x.c); });
+    var slim = !items.length && !ch.length;
+    var sec = el('section', { cls: 'dvday' + (i === 0 ? ' today' : '') + (slim ? ' slim' : '') }, [
+      el('div', { cls: 'dvhead' }, [el('span', { cls: 'dvdow', text: day.toLocaleDateString('en-US', { weekday: 'long' }) }),
+        el('span', { cls: 'dvdate', text: day.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) }),
+        i < 2 ? el('span', { cls: 'dvpill', text: i ? 'TOMORROW' : 'TODAY' }) : null,
+        items.length ? null : el('span', { cls: 'dvnone', text: 'Nothing scheduled' }),
+        el('span', { cls: 'dvwx', text: wxText(day) })])
     ]);
-    var marks = i === 0 ? todayMarks(d.items) : {};
-    pickShown(d.items, d.shown, marks).forEach(function (ev) { sec.appendChild(agendaRow(ev, day, marks[ev.id])); });
-    if (d.shown < d.items.length) sec.appendChild(moreButton(d.items.length - d.shown, 'moreb', function () { showDay(day, d.items); }));
-    var ch = choresOn(day, i);
+    var marks = i === 0 ? todayMarks(items) : {};
+    items.forEach(function (ev) { sec.appendChild(dayRow(ev, day, marks[ev.id])); });
     if (ch.length) {
-      var link = el('button', { type: 'button', text: ch.map(function (x) { return x.c.name + (x.c.time && x.st.diff >= 0 ? ' (' + fmtHM(x.c.time) + ')' : ''); }).join(', ') });
-      link.onclick = function () { setTab('tasks'); };
-      sec.appendChild(el('div', { cls: 'duechores' + (i ? ' later' : '') }, [i ? 'Chores: ' : 'Chores due: ', link]));
+      var row = el('div', { cls: 'dvchores' + (i ? '' : ' due') }, [el('span', { cls: 'lbl', text: i ? 'Chores' : 'Due today' })]);
+      ch.forEach(function (x) { row.appendChild(button(x.c.name + (x.c.time && x.st.diff >= 0 ? ' · ' + fmtHM(x.c.time) : ''), '', function () { setTab('tasks'); })); });
+      sec.appendChild(row);
     }
     return sec;
+  }
+  function dayRow(ev, day, mark) {
+    var cd = mark === 'next' ? countdown(ev) : mark === 'now' ? 'Now' : '';
+    var t = timeLabel(ev, day), m = /^(.*) (AM|PM)$/.exec(t);
+    var tm = m ? el('div', { cls: 'tm' }, [m[1], el('small', { text: m[2] })]) : el('div', { cls: 'tm word', text: t });
+    var row = el('div', { cls: 'dvev' + (mark ? ' ' + mark : '') }, [el('span', { cls: 'dot' }), tm,
+      el('div', { style: 'min-width:0' }, [el('div', { cls: 'tt', text: ev.title }), ev.location ? el('div', { cls: 'loc', text: ev.location }) : null]),
+      cd ? el('span', { cls: 'cd', text: cd }) : null]);
+    row.style.setProperty('--c', colorOf(ev.cal));
+    row.onclick = function (e) { e.stopPropagation(); showEvent(ev); };
+    return row;
   }
   // Today's timed events: 'past' once they end, 'now' while on, 'next' for the first one still to start.
   function todayMarks(items) {
@@ -1940,6 +1994,7 @@
     // Back to Home after 10 minutes without a touch, so the wall display shows today.
     if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'home' || S.homeDay || S.weekFrom || S.monthM !== new Date().getMonth() || $('overlay').classList.contains('on'))) {
       if (S.weekFrom) { S.weekFrom = null; S.week = null; }
+      S.dvScroll = 0;
       closeModal(); S.homeDay = null; { var n0 = new Date(); if (S.monthY !== n0.getFullYear() || S.monthM !== n0.getMonth()) { S.monthY = n0.getFullYear(); S.monthM = n0.getMonth(); S.month = null; loadMonth(); } } if (S.mealFrom) { S.mealFrom = null; S.meals = null; loadMeals(); } setTab('home');
     }
     var n = new Date(); if (n.getHours() === 3 && n.getMinutes() === 0) location.replace(location.pathname + '?r=' + Date.now() + location.hash); // daily fresh start, under a new address so no cached copy answers
