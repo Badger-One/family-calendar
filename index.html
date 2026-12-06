@@ -342,7 +342,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 23;
+  var PAGE_VERSION = 24;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -1141,7 +1141,7 @@
     var c = x.c, st = x.st;
     var meta = everyText(c) + (c.lastDone ? ' · Last done ' + fmtShort(new Date(c.lastDone)) + (c.lastDoneBy ? ' by ' + c.lastDoneBy : '') : ' · Never done');
     var doneB = el('button', { type: 'button', cls: 'done', text: 'Done' });
-    doneB.onclick = function (e) { e.stopPropagation(); if (dragJustEnded) return; askWho(c); };
+    doneB.onclick = function (e) { e.stopPropagation(); if (dragJustEnded) return; tapDone(c); };
     var t = el('div', { cls: 'task' }, [el('div', { cls: 'body2' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'due', text: dueText(st, c) }), el('div', { cls: 'meta', text: meta })]), doneB]);
     t.style.setProperty('--s', stateColor(st));
     t.onclick = function () { if (dragJustEnded) return; if (inModal) closeModal(); choreForm(c); };
@@ -1825,25 +1825,29 @@
     if (!editing) setTimeout(function () { name.focus(); }, 50);
   }
 
+  // Done on a chore assigned to a person records that person at once; only an unassigned chore asks
+  // "Who did it?" (page version 24, Skylar 2026-12-05).
+  function tapDone(c) { var o = owner(c); if (o === 'Anyone') askWho(c); else markDone(c, o); }
+  function markDone(c, p) {
+    var cur = choreById(c.id) || c, forDay = doneForTarget(cur), when = new Date().toISOString();
+    var prev = { lastDone: cur.lastDone, lastDoneBy: cur.lastDoneBy, doneFor: cur.doneFor };
+    cur.lastDone = when; cur.lastDoneBy = p; if (forDay) cur.doneFor = forDay;
+    if (S.chores) { S.chores.done = S.chores.done || []; S.chores.done.push({ when: when, by: p, id: c.id }); }
+    queue('chores', { action: 'doneChore', id: c.id, by: p, doneFor: forDay }, c.name);
+    closeModal(); renderView(); renderBadge();
+    toast(c.name + ' done by ' + p + (forDay ? ' (for ' + fmtShort(parseDay(forDay)) + ')' : ''), 'Undo', function () {
+      var u = choreById(c.id) || cur;
+      u.lastDone = prev.lastDone; u.lastDoneBy = prev.lastDoneBy; if (forDay) u.doneFor = prev.doneFor;
+      var dl = (S.chores && S.chores.done) || [];
+      for (var i = dl.length - 1; i >= 0; i--) if (dl[i].id === c.id) { dl.splice(i, 1); break; }
+      queue('chores', { action: 'undoDone', id: c.id }, c.name);
+      renderView(); renderBadge(); toast('Undone');
+    });
+  }
   function askWho(c) {
     var err = el('div', { cls: 'err' });
     var row = el('div', { cls: 'who' }, people().map(function (p) {
-      return button(p, '', function () {
-        var cur = choreById(c.id) || c, forDay = doneForTarget(cur), when = new Date().toISOString();
-        var prev = { lastDone: cur.lastDone, lastDoneBy: cur.lastDoneBy, doneFor: cur.doneFor };
-        cur.lastDone = when; cur.lastDoneBy = p; if (forDay) cur.doneFor = forDay;
-        if (S.chores) { S.chores.done = S.chores.done || []; S.chores.done.push({ when: when, by: p, id: c.id }); }
-        queue('chores', { action: 'doneChore', id: c.id, by: p, doneFor: forDay }, c.name);
-        closeModal(); renderView(); renderBadge();
-        toast(c.name + ' done by ' + p + (forDay ? ' (for ' + fmtShort(parseDay(forDay)) + ')' : ''), 'Undo', function () {
-          var u = choreById(c.id) || cur;
-          u.lastDone = prev.lastDone; u.lastDoneBy = prev.lastDoneBy; if (forDay) u.doneFor = prev.doneFor;
-          var dl = (S.chores && S.chores.done) || [];
-          for (var i = dl.length - 1; i >= 0; i--) if (dl[i].id === c.id) { dl.splice(i, 1); break; }
-          queue('chores', { action: 'undoDone', id: c.id }, c.name);
-          renderView(); renderBadge(); toast('Undone');
-        });
-      });
+      return button(p, '', function () { markDone(c, p); });
     }));
     openModal([el('h2', { text: c.name }), el('div', { cls: 'detail dim', text: 'Who did it?' }), row, err, btns([button('Cancel', '', closeModal)])]);
   }
