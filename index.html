@@ -385,7 +385,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 25;
+  var PAGE_VERSION = 26;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -1391,25 +1391,40 @@
     var lsug = el('div', { cls: 'sug' }), llab = el('label', { text: 'Leftovers in the fridge' });
     function suggestLeft() {
       lsug.innerHTML = '';
-      var q = name.value.trim().toLowerCase(), all = leftovers(), list = all.filter(function (l) { return !q || l.name.toLowerCase().indexOf(q) >= 0; });
+      var q = name.value.trim().toLowerCase(), list = leftoverNames().filter(function (n) { return !q || n.toLowerCase().indexOf(q) >= 0; });
       llab.style.display = lsug.style.display = list.length ? '' : 'none';
-      list.slice(0, 6).forEach(function (l) {
-        var b = el('button', { type: 'button', cls: 'chip2' + (l.name.toLowerCase() === q ? ' on' : ''), text: l.name });
-        b.onclick = function () { name.value = l.name; suggest(); suggestLeft(); suggestRecipes(); };
+      list.slice(0, 6).forEach(function (n) {
+        var b = el('button', { type: 'button', cls: 'chip2' + (n.toLowerCase() === q ? ' on' : ''), text: n });
+        b.onclick = function () { pick(n, ''); };
         lsug.appendChild(b);
       });
     }
-    // Saved dishes as tap-to-fill chips, most planned first, narrowed as you type.
-    var sug = el('div', { cls: 'sug' });
+    // Each leftover name once (page version 26, Skylar's photo 2026-12-07: Corn showed twice). Two leftovers with the
+    // same name, any case, make one chip.
+    function leftoverNames() {
+      var seen = {}, out = [];
+      leftovers().forEach(function (l) { var k = l.name.trim().toLowerCase(); if (k && !seen[k]) { seen[k] = 1; out.push(l.name.trim()); } });
+      return out;
+    }
+    // Saved dishes as tap-to-pick chips, most planned first, narrowed as you type. A dish already offered as a
+    // leftover is left out here (page version 26: Potatoes, Steak and Corn showed in both rows).
+    var sug = el('div', { cls: 'sug' }), dlab = el('label', { text: 'Or a saved dish' });
     function suggest() {
       sug.innerHTML = '';
-      var q = name.value.trim().toLowerCase(), list = dishes().filter(function (d) { return !q || d.name.toLowerCase().indexOf(q) >= 0; });
+      var inFridge = {}; leftoverNames().forEach(function (n) { inFridge[n.toLowerCase()] = 1; });
+      var seen = {}, q = name.value.trim().toLowerCase(), list = dishes().filter(function (d) {
+        var k = d.name.trim().toLowerCase();
+        if (!k || inFridge[k] || seen[k]) return false;
+        seen[k] = 1; return !q || k.indexOf(q) >= 0;
+      });
+      dlab.style.display = list.length || q ? '' : 'none';
       list.slice(0, 8).forEach(function (d) {
         var b = el('button', { type: 'button', cls: 'chip2' + (d.name.toLowerCase() === q ? ' on' : ''), text: (d.recipe ? '📖 ' : '') + d.name });
-        b.onclick = function () { name.value = d.name; suggest(); suggestLeft(); };
+        b.onclick = function () { pick(d.name, ''); };
         sug.appendChild(b);
       });
-      if (q && !list.length) sug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'New dish: it gets saved to the list.' }));
+      var known = inFridge[q] || dishes().some(function (d) { return d.name.trim().toLowerCase() === q; });
+      if (q && !list.length && !known) sug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'New dish: it gets saved to the list.' }));
     }
     // Recipes from the "Family Recipes" folder as chips too (page version 14, Skylar asked 2026-12-02): tapping one
     // plans the meal under the recipe's name and links the recipe, so there is no trip through Dishes.
@@ -1425,14 +1440,17 @@
       rlab.style.display = rsug.style.display = free.length ? '' : 'none';
       list.slice(0, 8).forEach(function (r) {
         var b = el('button', { type: 'button', cls: 'chip2' + (r.id === recId ? ' on' : ''), text: '📖 ' + r.name });
-        b.onclick = function () { name.value = r.name; recId = r.id; recName = r.name; suggest(); suggestRecipes(); };
+        b.onclick = function () { recId = r.id; recName = r.name; pick(r.name, r.id); };
         rsug.appendChild(b);
       });
       if (free.length && !list.length) rsug.appendChild(el('span', { cls: 'dim', style: 'font-size:18px', text: 'No recipe matches.' }));
     }
     name.oninput = function () { suggest(); suggestLeft(); suggestRecipes(); }; suggest(); suggestLeft();
     if (hasDishes()) loadRecipes().then(function (j) { recipes = j.recipes || []; suggestRecipes(); }).catch(function () {});
-    var saveB = button('Add meal', 'primary', function () {
+    // Tapping a chip plans that meal for the chosen day and meal and closes the form at once (page version 26,
+    // Skylar asked 2026-12-07). Typed names still use Add meal.
+    function pick(nm, rid) { name.value = nm; recId = rid; recName = rid ? nm : ''; save(); }
+    function save() {
       if (!name.value.trim()) { err.textContent = 'Type what the meal is.'; return; }
       var nm = name.value.trim(), rid = recId, id = newId(), dish = dishFor(nm), dishId = dish ? dish.id : newId();
       if (S.meals) {
@@ -1443,8 +1461,9 @@
       queue('meals', mealParams({ action: 'addMeal', name: nm, date: date.value, slot: sl.value, notes: notes.value, newId: id, dishId: dishId }), nm);
       if (rid && (!dish || dish.recipe !== rid)) { if (dish) dish.recipe = rid; queue('meals', mealParams({ action: 'updateDish', id: dishId, recipe: rid }), nm); }
       closeModal(); renderView(); toast('Added ' + nm);
-    });
-    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), llab, lsug, sug, rlab, rsug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
+    }
+    var saveB = button('Add meal', 'primary', save);
+    openModal([el('h2', { text: 'Plan a meal' }), field('What', name), llab, lsug, dlab, sug, rlab, rsug, el('div', { cls: 'row' }, [field('Day', date), field('Meal', sl)]), field('Notes', notes), err, btns([saveB, button('Cancel', '', closeModal)])]);
     setTimeout(function () { name.focus(); }, 50);
   }
   function mealMenu(m) {
