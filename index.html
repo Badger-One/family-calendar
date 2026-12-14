@@ -220,7 +220,7 @@
 
   /* Tasks: a column per person */
   .tcols { display:grid; grid-template-columns:repeat(3, 1fr); gap:14px; height:100%; }
-  .tcol { background:var(--panel); border-radius:18px; box-shadow:var(--shadow); padding:12px; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:3px solid transparent; }
+  .tcol { position:relative; background:var(--panel); border-radius:18px; box-shadow:var(--shadow); padding:12px; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; border:3px solid transparent; }
   .tcol.drop { border-color:var(--accent); background:var(--accentbg); }
   .mcellm.drop { outline:3px solid var(--accent); outline-offset:-3px; }
   .meal { touch-action:none; user-select:none; -webkit-user-select:none; }
@@ -245,10 +245,16 @@
   .thead { display:flex; align-items:center; gap:12px; margin-bottom:10px; }
   .thead .n { font-size:26px; font-weight:600; }
   .thead .c { font-size:18px; color:var(--dim); }
-  .tlist { flex:1; min-height:0; overflow-y:auto; touch-action:none; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
-  .tlist .task { touch-action:none; } /* the page scrolls the column itself on an up/down swipe (Safari's own pan-y scroll kept stalling); a sideways move drags the chore */
-  .tcol.more .tlist { -webkit-mask-image:linear-gradient(to bottom, #000 88%, transparent); mask-image:linear-gradient(to bottom, #000 88%, transparent); }
-  .tcol.more.end .tlist { -webkit-mask-image:none; mask-image:none; }
+  /* Page version 27 (Skylar 2026-12-14: long columns felt laggy): Safari scrolls the columns itself again, like the Day view.
+     An up/down swipe is Safari's own smooth scroll with its own glide; only a sideways move starts a drag (the page checks
+     the direction first, which version 11 did not, so its drag copy kept cutting the scroll short). The "more below" fade
+     is a separate layer on top instead of a mask on the list, because a mask made Safari repaint every card on every frame. */
+  .tlist { flex:1; min-height:0; overflow-y:auto; -webkit-overflow-scrolling:touch; touch-action:pan-y; overscroll-behavior:contain; display:flex; flex-direction:column; gap:8px; padding-bottom:4px; }
+  .tlist .task { touch-action:pan-y; }
+  .tfade { position:absolute; left:12px; right:12px; bottom:12px; height:56px; background:linear-gradient(rgba(0,0,0,0), var(--panel)); pointer-events:none; display:none; }
+  [data-theme=light] .tfade { background:linear-gradient(rgba(255,255,255,0), var(--panel)); }
+  .tcol.more .tfade { display:block; }
+  .tcol.more.end .tfade, .tcol.drop .tfade { display:none; }
   .task { display:flex; align-items:center; gap:10px; background:var(--panel2); border-radius:12px; padding:10px 12px; border-left:7px solid var(--s); touch-action:none; user-select:none; -webkit-user-select:none; flex:none; }
   .task .body2 { flex:1; min-width:0; }
   .task .name { font-size:24px; font-weight:600; }
@@ -385,7 +391,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 26;
+  var PAGE_VERSION = 27;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -827,7 +833,7 @@
     if ($('night').classList.contains('on')) return;
     // Never redraw under a finger (page version 17): a redraw mid-drag swapped out the card being dragged, Safari sent
     // the finger-lift to the removed card, and a squished copy stayed stuck on screen (Skylar's photos 2026-12-02).
-    if (drag) { renderLater = true; return; }
+    if (drag || taskScrolling()) { renderLater = true; return; }
     renderLater = false;
     var f = { home: renderHome, calendar: renderCalendar, tasks: renderTasks, meals: renderMeals, weather: renderWxScreen,
       lists: function () { renderSoon('lists'); }, rewards: function () { renderSoon('rewards'); }, photos: function () { renderSoon('photos'); } }[S.tab];
@@ -1155,8 +1161,15 @@
   }
 
   // ---------- Tasks: a column per person, drag a chore to another column to give it to them ----------
+  // A column still moving (finger or glide) is not redrawn under the finger; the redraw waits until it has been still a moment.
+  var taskScrollAt = 0, taskScrollTimer = 0;
+  function taskScrolling() { return S.tab === 'tasks' && Date.now() - taskScrollAt < 350; }
+  function noteTaskScroll() {
+    taskScrollAt = Date.now(); clearTimeout(taskScrollTimer);
+    taskScrollTimer = setTimeout(function () { if (renderLater && !drag) renderView(); }, 400);
+  }
   function renderTasks() {
-    if (drag) { renderLater = true; return; } // see renderView
+    if (drag || taskScrolling()) { renderLater = true; return; } // see renderView
     var tools = $('tasktools'), body = $('taskbody'); tools.innerHTML = ''; body.innerHTML = '';
     if (!v2()) { body.appendChild(el('div', { cls: 'notice', text: 'Chores start working after the script update (feed version 2).' })); return; }
     if (!S.chores) { body.appendChild(el('p', { cls: 'none', text: S.choreErr ? 'Could not load chores: ' + S.choreErr : 'Loading chores...' })); return; }
@@ -1178,7 +1191,7 @@
       var tl = el('div', { cls: 'tlist' });
       col.appendChild(el('div', { cls: 'thead' }, [avatar(p), el('div', null, [el('div', { cls: 'n', text: p === 'Anyone' ? 'Unassigned' : p }),
         el('div', { cls: 'c', text: mine.length + (S.choreMode === 'later' ? ' coming up' : ' due') + (p !== 'Anyone' && wk[p] !== undefined ? ' · ' + wk[p] + ' done this week' : '') })])]));
-      col.appendChild(tl);
+      col.appendChild(tl); col.appendChild(el('div', { cls: 'tfade' }));
       grid.appendChild(col);
       // Each column scrolls (Skylar's call 2026-12-02: cards past the bottom must still be draggable). A fade at the bottom shows there is more.
       if (!mine.length) tl.appendChild(el('div', { cls: 'empty', text: S.choreMode === 'later' ? 'Nothing coming up' : 'All caught up' }));
@@ -1186,9 +1199,13 @@
       function edge() { col.classList.toggle('more', tl.scrollHeight > tl.clientHeight + 1); col.classList.toggle('end', tl.scrollTop + tl.clientHeight >= tl.scrollHeight - 4); }
       if (!S.tscroll) S.tscroll = {};
       tl.scrollTop = S.tscroll[p + S.choreMode] || 0; // keep the spot after a drop or Done
-      tl.addEventListener('scroll', function () { S.tscroll[p + S.choreMode] = tl.scrollTop; edge(); }); edge();
-      // A swipe in the gaps between cards scrolls the same way as one on a card (page version 13).
-      tl.onpointerdown = function (e) { if (!e.target.closest('.task')) startDrag(e, tl, { noDrag: true, scroll: tl, sel: '.tcol', skip: function () { return true; }, drop: function () {} }); };
+      // While Safari scrolls: note the spot, and update the fade at most once a frame.
+      var edgeQueued = false;
+      tl.addEventListener('scroll', function () {
+        S.tscroll[p + S.choreMode] = tl.scrollTop; noteTaskScroll();
+        if (!edgeQueued) { edgeQueued = true; requestAnimationFrame(function () { edgeQueued = false; edge(); }); }
+      }, { passive: true });
+      edge();
     });
   }
   function taskCard(x, inModal) {
@@ -1199,7 +1216,7 @@
     var t = el('div', { cls: 'task' }, [el('div', { cls: 'body2' }, [el('div', { cls: 'name', text: c.name }), el('div', { cls: 'due', text: dueText(st, c) }), el('div', { cls: 'meta', text: meta })]), doneB]);
     t.style.setProperty('--s', stateColor(st));
     t.onclick = function () { if (dragJustEnded) return; if (inModal) closeModal(); choreForm(c); };
-    if (!inModal) t.onpointerdown = function (e) { startDrag(e, t, { noDrag: e.target === doneB, scroll: t.closest('.tlist'), sel: '.tcol', skip: function (col) { return col.getAttribute('data-person') === owner(c); }, drop: function (col) { dropChore(c, col); } }); };
+    if (!inModal) t.onpointerdown = function (e) { startDrag(e, t, { noDrag: e.target === doneB, sideways: true, sel: '.tcol', skip: function (col) { return col.getAttribute('data-person') === owner(c); }, drop: function (col) { dropChore(c, col); } }); };
     return t;
   }
   function taskList(p, items) {
@@ -1216,8 +1233,8 @@
     [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
   }
   function startDrag(e, cardEl, o) {
-    clearDrag(); stopFling();
-    drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId, scrolling: false, v: 0, t: Date.now() };
+    clearDrag();
+    drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, card: cardEl, o: o, ghost: null, over: null, id: e.pointerId };
     // Safari sends the finger-lift to the element the finger went down on. If that element left the page, the event
     // never reaches the document, so listen on the element itself too.
     if (!cardEl._endHooked) {
@@ -1230,39 +1247,13 @@
   }
   // A new touch while a drag copy is still on screen means that drag lost its finger-lift: clear it.
   document.addEventListener('pointerdown', function () { if (drag && drag.ghost) clearDrag(); }, true);
-  // Column scrolling done by the page (o.scroll = the list): an up/down swipe moves the list with the finger and keeps gliding after the lift.
-  var fling = null;
-  function stopFling() { if (fling) { cancelAnimationFrame(fling.raf); fling = null; } }
-  function startFling(box, v) { // v: pixels per ms, positive = content moves up
-    stopFling(); if (Math.abs(v) < 0.05) return;
-    var last = Date.now(), pos = box.scrollTop, max = box.scrollHeight - box.clientHeight; fling = { raf: 0 };
-    function step() {
-      var now = Date.now(), dt = Math.min(now - last, 40); last = now;
-      pos = Math.max(0, Math.min(max, pos + v * dt)); box.scrollTop = pos; v *= Math.pow(0.996, dt);
-      if (Math.abs(v) < 0.02 || pos <= 0 || pos >= max) { fling = null; return; }
-      fling.raf = requestAnimationFrame(step);
-    }
-    fling.raf = requestAnimationFrame(step);
-  }
   document.addEventListener('pointermove', function (e) {
     if (!drag) return; // any pointer: only one person drags at a time
-    if (drag.scrolling) {
-      e.preventDefault();
-      var now = Date.now(), dy = drag.ly - e.clientY, dt = Math.max(now - drag.t, 1);
-      drag.o.scroll.scrollTop += dy;
-      drag.v = 0.7 * (dy / dt) + 0.3 * drag.v; drag.t = now; drag.lx = e.clientX; drag.ly = e.clientY;
-      return;
-    }
-    if (!drag.ghost && drag.o.scroll) { // decide once: mostly up/down = scroll, mostly sideways = drag
+    if (!drag.ghost && drag.o.sideways) { // chore cards: decide once. Mostly up/down = Safari's scroll, so let go; mostly sideways = drag
       var mx = Math.abs(e.clientX - drag.x), my = Math.abs(e.clientY - drag.y);
       if (mx + my < 8) return;
-      if (my > mx) {
-        drag.scrolling = true; drag.t = Date.now();
-        drag.o.scroll.scrollTop += drag.ly - e.clientY; drag.lx = e.clientX; drag.ly = e.clientY;
-        e.preventDefault(); return;
-      }
+      if (my >= mx || drag.o.noDrag) { drag = null; return; } // a swipe that started on Done never drags
     }
-    if (drag.o.noDrag) return; // a swipe that started on Done only scrolls
     drag.lx = e.clientX; drag.ly = e.clientY;
     if (!drag.ghost) {
       if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 12) return;
@@ -1285,11 +1276,6 @@
     if (!drag) return;
     var d = drag; drag = null;
     if (renderLater) setTimeout(function () { if (!drag && renderLater) renderView(); }, 0); // a redraw held back during the drag
-    if (d.scrolling) { // a swipe, not a tap: no chore form; glide on if the finger was still moving
-      dragJustEnded = true; setTimeout(function () { dragJustEnded = false; }, 400);
-      if (Date.now() - d.t < 80) startFling(d.o.scroll, d.v);
-      return;
-    }
     if (!d.ghost) return;
     if (d.ghost.parentNode) d.ghost.parentNode.removeChild(d.ghost);
     [].forEach.call(document.querySelectorAll('.ghost'), function (g) { g.parentNode.removeChild(g); });
@@ -1305,9 +1291,9 @@
     queue('chores', { action: 'updateChore', id: c.id, assignee: to }, c.name);
     toast(c.name + ' → ' + (to === 'Anyone' ? 'Unassigned' : to));
   }
-  // Safari 16 can still start its own scroll inside a scrolling column despite touch-action:none; cancelling the touch move stops it,
-  // so only the page's own scroll runs (page version 13, after Skylar saw swipes still stall on the iPad).
-  document.addEventListener('touchmove', function (e) { if (drag && e.cancelable) e.preventDefault(); }, { passive: false });
+  // Once a drag copy is up, the finger moves the copy, never the page or a column. Until then nothing is cancelled, so an
+  // up/down swipe is left to Safari's own scroll (page version 27; versions 13 to 26 cancelled every move and scrolled by hand).
+  document.addEventListener('touchmove', function (e) { if (drag && drag.ghost && e.cancelable) e.preventDefault(); }, { passive: false });
   document.addEventListener('pointerup', endDrag);
   document.addEventListener('pointercancel', endDrag);
   // Backup for Safari: when the last finger lifts and no pointerup came, finish the drag where the finger was.
