@@ -399,7 +399,7 @@
 <script>
 (function () {
   'use strict';
-  var PAGE_VERSION = 29;
+  var PAGE_VERSION = 30;
   var REFRESH_MS = 5 * 60 * 1000, WEATHER_MS = 30 * 60 * 1000, IDLE_MS = 10 * 60 * 1000;
   var NIGHT_FROM = 22, NIGHT_TO = 6, WAKE_MS = 5 * 60 * 1000; // dim 10 PM to 6 AM; a tap wakes it until 5 minutes after the last touch
   var LS = { feed: 'cd.feed', key: 'cd.key', data: 'cd.data', off: 'cd.hidden', chores: 'cd.chores', wx: 'cd.wx', tab: 'cd.tab', cal: 'cd.calview', meals: 'cd.meals', theme: 'cd.theme', queue: 'cd.queue' };
@@ -2027,6 +2027,8 @@
 
   setInterval(function () {
     // Back to Home after 10 minutes without a touch, so the wall display shows today.
+    // The Tasks lists go back to their first page and to Due now too, even if Home was already showing (page version 30).
+    if (Date.now() - lastTouch > IDLE_MS) { S.tpage = {}; S.choreMode = 'due'; }
     if (Date.now() - lastTouch > IDLE_MS && (S.tab !== 'home' || S.homeDay || S.weekFrom || S.monthM !== new Date().getMonth() || $('overlay').classList.contains('on'))) {
       if (S.weekFrom) { S.weekFrom = null; S.week = null; }
       S.dvScroll = 0;
